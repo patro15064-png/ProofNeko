@@ -24,7 +24,8 @@ export type ReplyApiResult =
 export async function callAnalyzeApi(
   text: string,
   type: ProjectType,
-  turnstileToken: string
+  turnstileToken: string,
+  demo = false
 ): Promise<AnalyzeApiResult> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), API_TIMEOUT_MS);
@@ -32,7 +33,7 @@ export async function callAnalyzeApi(
     const res = await fetch('/api/analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, type, turnstileToken }),
+      body: JSON.stringify(demo ? { text, type, turnstileToken, demo: true } : { text, type, turnstileToken }),
       signal: controller.signal,
     });
     if (res.status === 403) {

@@ -6,6 +6,7 @@ export interface Env {
   TURNSTILE_SECRET?: string;
   TURNSTILE_SITE_KEY?: string;
   ALLOW_DEV_NO_TURNSTILE?: string;
+  ALLOW_DEMO_MODE?: string;
 }
 
 export const BODY_LIMIT_BYTES = 32 * 1024;
@@ -137,8 +138,12 @@ export async function verifyTurnstileToken(
   token: string,
   env: Env,
   remoteIp: string,
-  expectedHostname?: string
+  expectedHostname?: string,
+  isDemoMode = false
 ): Promise<boolean> {
+  if (isDemoMode && env.ALLOW_DEMO_MODE === 'true') {
+    return true;
+  }
   const secret = env.TURNSTILE_SECRET?.trim();
   if (!secret) {
     return env.ALLOW_DEV_NO_TURNSTILE === 'true';

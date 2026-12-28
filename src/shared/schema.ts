@@ -121,6 +121,8 @@ export const CaseRecordSchema = z.object({
   reply: ReplyPayloadSchema.nullable().default(null),
   proofStats: ProofStatsSchema.optional(),
   scopeChanges: z.array(ScopeChangeSchema).max(60).optional(),
+  aiLocked: z.boolean().optional(),
+  aiLockedDismissed: z.boolean().optional(),
 });
 export type CaseRecord = z.infer<typeof CaseRecordSchema>;
 
@@ -137,6 +139,7 @@ export const AnalyzeRequestSchema = z.object({
   text: z.string().min(MIN_TEXT_LENGTH).max(MAX_TEXT_LENGTH),
   type: ProjectTypeSchema,
   turnstileToken: z.string().max(4096).default(''),
+  demo: z.boolean().optional(),
 });
 
 export const AiPointSchema = z.object({

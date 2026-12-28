@@ -49,7 +49,12 @@
   - `Questions` tab **channel formatter** (`Plain`, `WhatsApp`, `Email`).
   - `Compare` tab **Scope-creep detector** backed by `POST /api/diff` (Workers AI / Groq + `extractJsonText` + `verifyScopeChanges` + safe defaults when AI leaves `impact`/`question` blank + local `detectScopeCreepWithRules` fallback + `45s` client timeout), producing quote-verified `new` / `changed` / `dropped` cards with `Add to brief` / `Add to questions` and included in text/Markdown exports.
   - Mobile 360px polish (`overflow-x: clip` on `#view`, `min-width: 0` on `.cols > *`, `overflow-wrap: anywhere` on `.pt q`), route-level reset of `briefFilter` and `answeringPointId`, and deduplicated `callDiffApi`.
-  - Deployed to `https://proofneko.patro15064.workers.dev` (Version ID `ae52ff06-fc0c-44bd-81fc-3c0bf96ca308`, upload 840.83 KiB / gzip 139.80 KiB, startup 24 ms).
+  - Deployed to `https://proofneko.patro15064.workers.dev` (Version ID `c196557f-43a5-40e8-b8ef-ae6cd62553b2`, upload 841.25 KiB / gzip 139.93 KiB, startup 25 ms).
+- **A2 — Demo mode & Turnstile honesty:**
+  - Added `isDemoMode()` / `syncDemoModeFromUrl()` in `src/client/ui/turnstile.ts` supporting `?demo=1` (also `#/new?demo=1`), `localStorage.pn_demo = "1"`, and `?demo=0` to clear.
+  - Added server-side `ALLOW_DEMO_MODE` flag (`src/worker/security.ts`, `src/worker/analyze.ts`, `src/shared/schema.ts`); production leaves `ALLOW_DEMO_MODE` unset so arbitrary `demo: true` POSTs still return `403`, while local/staging/demo deploys with `ALLOW_DEMO_MODE=true` run the full AI path.
+  - Added optional `aiLocked` / `aiLockedDismissed` on `CaseRecordSchema` and a persistent, dismissible **AI locked — complete verification for quote-verified analysis** banner on `#/review` (with Turnstile widget mounted inside the banner and **Retry verification & re-analyse** / **Dismiss** buttons) shown only when analysis falls back to Rules-only due to failed verification (never on manual checklist).
+  - Added short Demo mode sentence on `#/privacy`.
 - **Evidence:**
   - `npm.cmd run typecheck` and `npx.cmd tsc -p tsconfig.worker.json --noEmit` -> exit 0.
   - `npm.cmd run test:unit` -> **80/80 tests passed** across 5 files (`mask.test.ts` 5, `verify.test.ts` 12, `rules.test.ts` 40, `schema.test.ts` 4, `worker.test.ts` 19), covering `verifyPointsWithStats`, `verifyScopeChanges`, `getReadinessVerdict`, `getPreFlightHints`, `detectScopeCreepWithRules`, `POST /api/analyze` `proofStats`, and `POST /api/diff` (quote verification, markdown-fenced JSON, invalid payload 400, empty `impact`/`question` defaults).

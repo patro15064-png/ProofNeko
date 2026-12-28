@@ -32,6 +32,51 @@ let activeContainerId: string | null = null;
 let lastToken = '';
 let widgetRendered = false;
 
+const DEMO_STORAGE_KEY = 'pn_demo';
+
+function readDemoQueryParam(): string | null {
+  try {
+    const searchVal = new URLSearchParams(window.location.search).get('demo');
+    if (searchVal !== null) return searchVal;
+    const hash = window.location.hash;
+    const qIdx = hash.indexOf('?');
+    if (qIdx >= 0) {
+      return new URLSearchParams(hash.slice(qIdx + 1)).get('demo');
+    }
+  } catch {
+    // Ignore malformed URLs
+  }
+  return null;
+}
+
+export function syncDemoModeFromUrl(): void {
+  const val = readDemoQueryParam();
+  if (val === '1') {
+    try {
+      localStorage.setItem(DEMO_STORAGE_KEY, '1');
+    } catch {
+      // Storage may be blocked; query param still enables demo mode for this tab
+    }
+  } else if (val === '0') {
+    try {
+      localStorage.removeItem(DEMO_STORAGE_KEY);
+    } catch {
+      // Ignore blocked storage
+    }
+  }
+}
+
+export function isDemoMode(): boolean {
+  const val = readDemoQueryParam();
+  if (val === '1') return true;
+  if (val === '0') return false;
+  try {
+    return localStorage.getItem(DEMO_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export async function getTurnstileSiteKey(): Promise<string> {
   if (cachedSiteKey !== null) return cachedSiteKey;
   const meta = document.querySelector<HTMLMetaElement>('meta[name="turnstile-sitekey"]');

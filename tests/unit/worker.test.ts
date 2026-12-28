@@ -516,4 +516,80 @@ describe('Worker API & security invariants', () => {
     expect(data.changes[0].impact.length).toBeGreaterThan(0);
     expect(data.changes[0].question.length).toBeGreaterThan(0);
   });
+
+  it('demo mode bypasses Turnstile ONLY when ALLOW_DEMO_MODE=true and demo=true', async () => {
+    const aiMock = {
+      run: vi.fn(async () => ({
+        response: JSON.stringify({
+          points: [
+            {
+              status: 'confirmed',
+              title: 'Contact page',
+              quotes: ['contact page'],
+              risk: 1,
+              impact: 'Stated',
+              question: 'Confirm contact page?',
+              why: 'Verbatim',
+            },
+          ],
+        }),
+      })),
+    } as unknown as Ai;
+
+    // 1. Production default (ALLOW_DEMO_MODE unset): demo: true MUST still fail closed with 403
+    const prodAttempt = await worker.fetch(
+      makePost('/api/analyze', {
+        text: 'Build a website with a contact page.',
+        type: 'Website',
+        turnstileToken: '',
+        demo: true,
+      }),
+      makeEnv({
+        GROQ_API_KEY: undefined,
+        AI: aiMock,
+        TURNSTILE_SECRET: 'dummy-turnstile-secret',
+        ALLOW_DEV_NO_TURNSTILE: undefined,
+        ALLOW_DEMO_MODE: undefined,
+      })
+    );
+    expect(prodAttempt.status).toBe(403);
+
+    // 2. ALLOW_DEMO_MODE=true WITHOUT demo: true MUST still require Turnstile (403)
+    const missingFlag = await worker.fetch(
+      makePost('/api/analyze', {
+        text: 'Build a website with a contact page.',
+        type: 'Website',
+        turnstileToken: '',
+      }),
+      makeEnv({
+        GROQ_API_KEY: undefined,
+        AI: aiMock,
+        TURNSTILE_SECRET: 'dummy-turnstile-secret',
+        ALLOW_DEV_NO_TURNSTILE: undefined,
+        ALLOW_DEMO_MODE: 'true',
+      })
+    );
+    expect(missingFlag.status).toBe(403);
+
+    // 3. ALLOW_DEMO_MODE=true WITH demo: true uses full AI path
+    const demoOk = await worker.fetch(
+      makePost('/api/analyze', {
+        text: 'Build a website with a contact page.',
+        type: 'Website',
+        turnstileToken: '',
+        demo: true,
+      }),
+      makeEnv({
+        GROQ_API_KEY: undefined,
+        AI: aiMock,
+        TURNSTILE_SECRET: 'dummy-turnstile-secret',
+        ALLOW_DEV_NO_TURNSTILE: undefined,
+        ALLOW_DEMO_MODE: 'true',
+      })
+    );
+    expect(demoOk.status).toBe(200);
+    const data = (await demoOk.json()) as { engine: string; provider: string };
+    expect(data.engine).toBe('ai');
+    expect(data.provider).toBe('workers-ai');
+  });
 });

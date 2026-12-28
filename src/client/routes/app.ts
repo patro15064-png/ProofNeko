@@ -33,8 +33,10 @@ import { askDialog, copyText, downloadText, esc, toast } from '../ui/escape';
 import { isStorageBlocked, loadCases, removeCase, saveCases, upsertCase, wipeAllCases } from '../ui/storage';
 import {
   getTurnstileToken,
+  isDemoMode,
   mountTurnstile,
   resetTurnstile,
+  syncDemoModeFromUrl,
 } from '../ui/turnstile';
 import {
   handleFileUpload,
@@ -305,7 +307,11 @@ export function initAppRouter(): void {
             (x) => `<button type="button" data-type="${x.id}" aria-pressed="${selectedType === x.id}">${x.label}</button>`
           ).join('')}</div>
           <label class="consent-label"><input type="checkbox" id="ok"> <span>I am 18 or older, have checked this text and removed confidential details. Emails and phone numbers are masked before sending, but names and other details are not caught.</span></label>
-          <div id="turnstile-box"></div>
+          ${
+            isDemoMode()
+              ? '<div class="demo-note" role="status">Demo mode active — bot check skipped (for demos only).</div>'
+              : '<div id="turnstile-box"></div>'
+          }
           <p class="small">Text you submit is analysed by Cloudflare Workers AI by default (or Groq when configured), with quote verification in code. If AI is unavailable, ProofNeko falls back to local rules in your browser.</p>
           <div id="err" class="warn" hidden role="alert"></div>
           <div class="tabs">
@@ -315,7 +321,9 @@ export function initAppRouter(): void {
         </div>
       </div>`
     );
-    void mountTurnstile('turnstile-box');
+    if (!isDemoMode()) {
+      void mountTurnstile('turnstile-box');
+    }
     updateIntakeStats();
   }
 
@@ -614,6 +622,18 @@ export function initAppRouter(): void {
           ? `<p class="small proof-audit">🛡 Code proof check: ${c.proofStats.verified} verified · ${c.proofStats.downgraded} downgraded to Unclear</p>`
           : ''
       }
+      ${
+        c.aiLocked && !c.aiLockedDismissed
+          ? `<div class="warn ai-lock-banner" role="alert">
+              <span><strong>AI locked — complete verification for quote-verified analysis</strong></span>
+              ${isDemoMode() ? '' : '<div id="turnstile-box"></div>'}
+              <div class="tabs">
+                <button type="button" class="btn go" data-a="retry-verify">Retry verification &amp; re-analyse</button>
+                <button type="button" data-a="dismiss-ai-lock">Dismiss</button>
+              </div>
+            </div>`
+          : ''
+      }
       <p class="small">${esc(verdict.summary)}</p>
       <p>Scope settled: ${settled} of ${c.points.length}</p>
       <div class="meter"><i style="transform:scaleX(${settled / (c.points.length || 1)})"></i></div>
@@ -660,7 +680,7 @@ export function initAppRouter(): void {
           ${body}
         </section>
       </div>
-      <div id="turnstile-box"></div>
+      ${c.aiLocked && !c.aiLockedDismissed ? '' : '<div id="turnstile-box"></div>'}
       <div class="tabs">
         <button type="button" data-a="speak-review">🔊 Read brief</button>
         <button type="button" data-a="txt">Export text</button>
@@ -670,8 +690,8 @@ export function initAppRouter(): void {
         <button type="button" data-a="again">Re-analyse</button>
       </div>`
     );
-    // Keep #/sample completely offline on load; mount Turnstile when Client tab is opened
-    if (tab === 'Client') {
+    // Keep #/sample completely offline on load; mount Turnstile when AI lock banner or Client tab is shown
+    if ((c.aiLocked && !c.aiLockedDismissed && !isDemoMode()) || (tab === 'Client' && !isDemoMode())) {
       void mountTurnstile('turnstile-box');
     }
   }
@@ -738,6 +758,7 @@ export function initAppRouter(): void {
         <p class="small"><strong>Landing word scan:</strong> The preview scan on the landing page stays strictly local in your browser and never sends text to any server.</p>
         <p class="small"><strong>Client and reply links:</strong> Links carry the brief data inside the URL itself, so anyone holding a link can read it and it cannot be revoked or deleted once shared. Replies are labelled “Client reply, not identity verified”.</p>
         <p class="small"><strong>Files &amp; dictation:</strong> TXT, PDF, and DOCX files are read locally in your browser with PDF evaluation disabled. Dictation uses your browser’s speech recognition service, which may process audio online.</p>
+        <p class="small"><strong>Demo mode:</strong> Demo mode may skip bot checks and is for demos only.</p>
         <p class="small"><strong>Groq terms:</strong> Review Groq’s current privacy and terms at <a href="https://groq.com/privacy-policy/" target="_blank" rel="noopener noreferrer">groq.com/privacy-policy</a>.</p>
       </div>`
     );
@@ -809,7 +830,8 @@ export function initAppRouter(): void {
     }
 
     const maskedText = maskContactInfo(text);
-    const token = getTurnstileToken();
+    const demoMode = isDemoMode();
+    const token = demoMode ? '' : getTurnstileToken();
 
     setHtml(
       viewEl,
@@ -842,9 +864,9 @@ export function initAppRouter(): void {
       if (fallbackMsg) toast(fallbackMsg);
     };
 
-    const apiPromise = callAnalyzeApi(maskedText, concreteType, token);
+    const apiPromise = callAnalyzeApi(maskedText, concreteType, token, demoMode);
     const res = await apiPromise;
-    resetTurnstile();
+    if (!demoMode) resetTurnstile();
 
     if (myRunId !== analysisRunSeq) return;
 
@@ -871,13 +893,19 @@ export function initAppRouter(): void {
 
     // Fallback to deterministic local rules for AI failure, timeout, offline, or rate limit
     const record = makeCase(text, concreteType, false, 'rules');
+    if (res.error === 'verification_needed' && !demoMode) {
+      record.aiLocked = true;
+      record.aiLockedDismissed = false;
+    }
     const reason =
       res.error === 'rate_limited'
         ? 'Rate limit reached — showing Rules only.'
         : res.error === 'timeout'
           ? 'AI timed out (20 s) — showing Rules only.'
           : res.error === 'verification_needed'
-            ? 'Human verification incomplete — showing Rules only.'
+            ? demoMode
+              ? 'Demo mode — bot check skipped; showing Rules only.'
+              : 'Human verification incomplete — showing Rules only.'
             : 'AI unavailable — showing Rules only.';
     finish(record, reason);
   }
@@ -961,6 +989,7 @@ export function initAppRouter(): void {
   }
 
   function handleRoute(): void {
+    syncDemoModeFromUrl();
     stopSpeaking();
     analysisRunSeq++;
     window.clearInterval(scanTimer);
@@ -978,7 +1007,7 @@ export function initAppRouter(): void {
     }
 
     const parts = h.split('/');
-    const routeName = parts[1] || 'new';
+    const routeName = (parts[1] || 'new').split('?')[0] || 'new';
     const param = parts[2];
 
     if (routeName === 'sample') {
@@ -1452,27 +1481,50 @@ export function initAppRouter(): void {
         renderReview();
       }
     }
-    if (a === 'again' && cur) {
-      void mountTurnstile('turnstile-box');
+    if (a === 'dismiss-ai-lock' && cur) {
+      cur.aiLockedDismissed = true;
+      upsertCase(cur);
+      renderReview();
+    }
+    if ((a === 'again' || a === 'retry-verify') && cur) {
+      const demoMode = isDemoMode();
+      const tokenToSend = demoMode ? '' : getTurnstileToken();
+      if (!demoMode && !tokenToSend) void mountTurnstile('turnstile-box');
       if (!cur.edited || (await askDialog('Re-analysing replaces your edits. Continue?'))) {
         const concrete = cur.type;
         const text = cur.text;
+        const prevLabel = btn.textContent || 'Re-analyse';
         btn.disabled = true;
         btn.textContent = 'Re-analysing…';
         try {
-          const apiRes = await callAnalyzeApi(maskContactInfo(text), concrete, getTurnstileToken());
-          resetTurnstile();
+          const apiRes = await callAnalyzeApi(
+            maskContactInfo(text),
+            concrete,
+            tokenToSend,
+            demoMode
+          );
+          if (!demoMode) resetTurnstile();
           if (apiRes.ok) {
             cur.points = verifyPoints(apiRes.points, text);
             cur.engine = apiRes.engine;
             cur.proofStats = apiRes.proofStats;
+            if (apiRes.engine === 'ai') {
+              delete cur.aiLocked;
+              delete cur.aiLockedDismissed;
+            }
           } else {
             cur.points = analyzeWithRules(text, concrete);
             cur.engine = 'rules';
             delete cur.proofStats;
+            if (apiRes.error === 'verification_needed' && !demoMode) {
+              cur.aiLocked = true;
+              cur.aiLockedDismissed = false;
+            }
             toast(
               apiRes.error === 'verification_needed'
-                ? 'Verification incomplete — re-analysed with Rules only.'
+                ? demoMode
+                  ? 'Demo mode — bot check skipped; showing Rules only.'
+                  : 'Verification incomplete — re-analysed with Rules only.'
                 : 'AI unavailable — re-analysed with Rules only.'
             );
           }
@@ -1484,7 +1536,7 @@ export function initAppRouter(): void {
         } finally {
           if (btn.isConnected) {
             btn.disabled = false;
-            btn.textContent = 'Re-analyse';
+            btn.textContent = prevLabel;
           }
         }
       }

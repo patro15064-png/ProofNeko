@@ -186,7 +186,7 @@ export async function handleAnalyze(request: Request, env: Env): Promise<Respons
     return jsonResponse({ error: 'bad_input' }, 400);
   }
 
-  const { text, type, turnstileToken } = parsed.data;
+  const { text, type, turnstileToken, demo } = parsed.data;
   const problem = checkRequestProblem(text);
   if (problem) {
     const code =
@@ -195,10 +195,14 @@ export async function handleAnalyze(request: Request, env: Env): Promise<Respons
   }
 
   const hostname = new URL(request.url).hostname;
-  const humanOk = await verifyTurnstileToken(turnstileToken, env, ip, hostname);
+  const isDemoBypass = demo === true && env.ALLOW_DEMO_MODE === 'true';
+  const humanOk = await verifyTurnstileToken(turnstileToken, env, ip, hostname, demo === true);
   if (!humanOk) {
     logEvent('analyze_turnstile_failed', { status: 403 });
     return jsonResponse({ error: 'bad_input' }, 403);
+  }
+  if (isDemoBypass) {
+    logEvent('analyze_demo_bypass', { mode: 'demo' });
   }
 
   const concreteType = resolveType(text, type);

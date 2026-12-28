@@ -601,7 +601,7 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await page.getByRole('button', { name: 'Accept' }).first().click();
 
     // Re-analyse works cleanly
-    await page.getByRole('button', { name: 'Re-analyse' }).click();
+    await page.getByRole('button', { name: 'Re-analyse', exact: true }).click();
     await page.locator('#dlg').getByRole('button', { name: 'OK' }).click();
     await expect(page.locator('#title')).toBeVisible();
   });
@@ -856,5 +856,113 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await expect(page.locator('.pt.scope-new')).toContainText('Add dark mode');
     await page.getByRole('button', { name: 'Add to brief' }).click();
     await expect(page.locator('.chips .added')).toContainText('2 added');
+  });
+
+  test('demo mode (?demo=1 & pn_demo) skips Turnstile widget, persists honest privacy copy, and verification failure shows persistent dismissible AI-locked banner', async ({ page }) => {
+    // 1. Privacy page mentions demo mode
+    await page.goto('/#/privacy');
+    await expect(page.locator('#view')).toContainText('Demo mode may skip bot checks and is for demos only.');
+
+    // 2. Demo mode via ?demo=1 skips Turnstile widget and completes Analyse cleanly
+    let sawDemoFlag = false;
+    await page.route('**/api/analyze', async (route) => {
+      const body = route.request().postDataJSON() as { demo?: boolean };
+      sawDemoFlag = body.demo === true;
+      await route.fulfill({
+        status: 403,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'bad_input' }),
+      });
+    });
+
+    await page.goto('/?demo=1#/new');
+    await expect(page.locator('.demo-note')).toContainText('Demo mode active');
+    await expect(page.locator('#turnstile-box')).toHaveCount(0);
+    const storedDemo = await page.evaluate(() => localStorage.getItem('pn_demo'));
+    expect(storedDemo).toBe('1');
+
+    await page.fill('#msg', 'Build a portfolio website with a contact page and pricing page.');
+    await page.check('#ok');
+    await page.getByRole('button', { name: 'Analyse request' }).click();
+    await expect(page.locator('.chips .engine')).toContainText('Rules only');
+    expect(sawDemoFlag).toBe(true);
+    await expect(page.locator('.ai-lock-banner')).toHaveCount(0);
+
+    // 3. Exit demo mode with ?demo=0; manual checklist must NOT show AI-locked banner
+    await page.goto('/?demo=0#/new');
+    const clearedDemo = await page.evaluate(() => localStorage.getItem('pn_demo'));
+    expect(clearedDemo).toBeNull();
+    await page.fill('#msg', 'Manual website project checklist.');
+    await page.check('#ok');
+    await page.getByRole('button', { name: 'Start a manual checklist' }).click();
+    await expect(page.locator('#title')).toBeVisible();
+    await expect(page.locator('.ai-lock-banner')).toHaveCount(0);
+
+    // 4. Without demo mode, failed Turnstile (403) shows persistent dismissible AI-locked banner
+    await page.goto('/#/new');
+    await page.fill('#msg', 'Build a website with a contact page and about page.');
+    await page.check('#ok');
+    await page.getByRole('button', { name: 'Analyse request' }).click();
+
+    const banner = page.locator('.ai-lock-banner');
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText('AI locked — complete verification for quote-verified analysis');
+
+    // Stays visible across tab switching and page reload
+    await page.getByRole('button', { name: 'Questions', exact: true }).click();
+    await expect(banner).toBeVisible();
+    await page.reload();
+    await expect(banner).toBeVisible();
+
+    // Retry verification & re-analyse clears the banner once AI succeeds
+    await page.unroute('**/api/analyze');
+    await page.route('**/api/analyze', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          engine: 'ai',
+          provider: 'workers-ai',
+          proofStats: { verified: 1, downgraded: 0 },
+          points: [
+            {
+              id: '00000000-0000-4000-8000-000000000010',
+              status: 'confirmed',
+              title: 'Contact page',
+              quotes: ['contact page'],
+              risk: 1,
+              impact: 'Stated',
+              question: 'Confirm contact page?',
+              why: 'Verbatim',
+              answer: '',
+              done: false,
+              ask: false,
+            },
+          ],
+        }),
+      });
+    });
+    await page.getByRole('button', { name: 'Retry verification & re-analyse' }).click();
+    await expect(page.locator('.chips .engine')).toContainText('AI + verified quotes');
+    await expect(page.locator('.ai-lock-banner')).toHaveCount(0);
+
+    // 5. Dismiss button hides banner persistently
+    await page.unroute('**/api/analyze');
+    await page.route('**/api/analyze', async (route) => {
+      await route.fulfill({
+        status: 403,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'bad_input' }),
+      });
+    });
+    await page.goto('/#/new');
+    await page.fill('#msg', 'Build a mobile app with offline sync and login.');
+    await page.check('#ok');
+    await page.getByRole('button', { name: 'Analyse request' }).click();
+    await expect(banner).toBeVisible();
+    await banner.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(page.locator('.ai-lock-banner')).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator('.ai-lock-banner')).toHaveCount(0);
   });
 });
