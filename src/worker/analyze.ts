@@ -16,6 +16,7 @@ import {
   ANALYZE_SYSTEM_PROMPT,
   GROQ_API_URL,
   GROQ_MODEL,
+  WORKERS_AI_MODEL,
   buildAnalyzeUserPrompt,
 } from './prompts';
 import {
@@ -30,6 +31,16 @@ import {
 const TOTAL_GROQ_BUDGET_MS = 17_000;
 const PER_ATTEMPT_MAX_MS = 9_500;
 const MAX_COMPLETION_TOKENS = 3200;
+
+function extractJsonText(raw: string): string {
+  const trimmed = raw.trim();
+  const fence = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fence) return fence[1].trim();
+  const start = trimmed.indexOf('{');
+  const end = trimmed.lastIndexOf('}');
+  if (start >= 0 && end > start) return trimmed.slice(start, end + 1);
+  return trimmed;
+}
 
 async function callGroqJson(
   apiKey: string,
@@ -95,6 +106,69 @@ async function callGroqJson(
   return { ok: false, rateLimited: false };
 }
 
+async function callWorkersAiJson(
+  ai: Ai,
+  systemPrompt: string,
+  userPrompt: string,
+  jsonSchema: { schema: unknown }
+): Promise<{ ok: true; content: string } | { ok: false }> {
+  const modes: Array<{ type: 'json_schema'; json_schema: unknown } | { type: 'json_object' }> = [
+    { type: 'json_schema', json_schema: jsonSchema.schema },
+    { type: 'json_object' },
+  ];
+  for (const responseFormat of modes) {
+    try {
+      const out = (await ai.run(WORKERS_AI_MODEL, {
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        temperature: 0,
+        max_tokens: 2200,
+        response_format: responseFormat,
+      })) as { response?: unknown };
+
+      if (out?.response && typeof out.response === 'object') {
+        return { ok: true, content: JSON.stringify(out.response) };
+      }
+      if (typeof out?.response === 'string' && out.response.trim()) {
+        const candidate = extractJsonText(out.response);
+        JSON.parse(candidate);
+        return { ok: true, content: candidate };
+      }
+    } catch {
+      // Try next mode
+    }
+  }
+  return { ok: false };
+}
+
+export async function runAiJson(
+  env: Env,
+  systemPrompt: string,
+  userPrompt: string,
+  jsonSchema: { name: string; strict: boolean; schema: unknown }
+): Promise<{ ok: true; content: string; provider: 'groq' | 'workers-ai' } | { ok: false; rateLimited: boolean }> {
+  const apiKey = env.GROQ_API_KEY?.trim();
+  let groqRateLimited = false;
+  if (apiKey) {
+    const groq = await callGroqJson(apiKey, systemPrompt, userPrompt, jsonSchema);
+    if (groq.ok) {
+      return { ok: true, content: groq.content, provider: 'groq' };
+    }
+    groqRateLimited = groq.rateLimited;
+  }
+
+  if (env.AI) {
+    const cf = await callWorkersAiJson(env.AI, systemPrompt, userPrompt, jsonSchema);
+    if (cf.ok) {
+      return { ok: true, content: cf.content, provider: 'workers-ai' };
+    }
+  }
+
+  return { ok: false, rateLimited: groqRateLimited };
+}
+
 export async function handleAnalyze(request: Request, env: Env): Promise<Response> {
   const ip = getClientIp(request);
   const body = await readBoundedJson(request);
@@ -126,47 +200,54 @@ export async function handleAnalyze(request: Request, env: Env): Promise<Respons
   const maskedText = maskContactInfo(text);
   const rulePoints = analyzeWithRules(maskedText, concreteType);
 
-  const apiKey = env.GROQ_API_KEY?.trim();
-  if (!apiKey) {
-    logEvent('analyze_no_api_key', { engine: 'rules' });
+  if (!env.GROQ_API_KEY?.trim() && !env.AI) {
+    logEvent('analyze_no_ai_binding', { engine: 'rules' });
     return jsonResponse({ error: 'ai_unavailable' }, 503);
   }
 
-  const groq = await callGroqJson(
-    apiKey,
+  const aiRes = await runAiJson(
+    env,
     ANALYZE_SYSTEM_PROMPT,
     buildAnalyzeUserPrompt(maskedText, concreteType),
     ANALYZE_JSON_SCHEMA
   );
 
-  if (!groq.ok) {
-    logEvent('analyze_groq_failed', { rateLimited: groq.rateLimited });
+  if (!aiRes.ok) {
+    logEvent('analyze_ai_failed', { rateLimited: aiRes.rateLimited });
     return jsonResponse(
-      { error: groq.rateLimited ? 'rate_limited' : 'ai_unavailable' },
-      groq.rateLimited ? 429 : 503
+      { error: aiRes.rateLimited ? 'rate_limited' : 'ai_unavailable' },
+      aiRes.rateLimited ? 429 : 503
     );
   }
 
   let parsedAi: unknown;
   try {
-    parsedAi = JSON.parse(groq.content);
+    parsedAi = JSON.parse(extractJsonText(aiRes.content));
   } catch {
     return jsonResponse({ error: 'ai_unavailable' }, 503);
   }
 
   const schemaRes = AiAnalyzeOutputSchema.safeParse(parsedAi);
   if (!schemaRes.success) {
-    logEvent('analyze_schema_invalid', { count: schemaRes.error.issues.length });
+    logEvent('analyze_schema_invalid', { count: schemaRes.error.issues.length, provider: aiRes.provider });
     return jsonResponse({ error: 'ai_unavailable' }, 503);
   }
 
   const aiPoints: Point[] = schemaRes.data.points.map((p) =>
-    makePoint(p.status, p.title, p.quotes, p.risk, p.impact, p.question, p.why)
+    makePoint(
+      p.status,
+      p.title,
+      p.status === 'missing' ? [] : p.quotes,
+      p.risk,
+      p.impact,
+      p.question,
+      p.why
+    )
   );
   const merged = mergeAndVerifyPoints(aiPoints, rulePoints, maskedText);
 
-  logEvent('analyze_ok', { engine: 'ai', points: merged.length });
-  return jsonResponse({ points: merged, engine: 'ai' }, 200);
+  logEvent('analyze_ok', { engine: 'ai', provider: aiRes.provider, points: merged.length });
+  return jsonResponse({ points: merged, engine: 'ai', provider: aiRes.provider }, 200);
 }
 
 export { callGroqJson };

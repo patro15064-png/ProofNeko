@@ -1,6 +1,7 @@
 export interface Env {
   ASSETS: Fetcher;
   RATE_LIMITER: RateLimit;
+  AI?: Ai;
   GROQ_API_KEY?: string;
   TURNSTILE_SECRET?: string;
   TURNSTILE_SITE_KEY?: string;

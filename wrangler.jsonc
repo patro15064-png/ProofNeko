@@ -3,6 +3,9 @@
   "name": "proofneko",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-22",
+  "ai": {
+    "binding": "AI"
+  },
   "vars": {
     "TURNSTILE_SITE_KEY": "0x4AAAAAAHFjN8r3ACqfO053"
   },

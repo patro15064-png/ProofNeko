@@ -63,7 +63,7 @@ export const DATE_RE =
   /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}\b|\b\d{1,2}[\/-]\d{1,2}(?:[\/-]\d{2,4})?\b|\b(?:by|before|on|next|this)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\bin \d+ (?:days?|weeks?|months?)\b|\btomorrow\b/gi;
 
 const PROJECT_HINT_RE =
-  /\b(web(?:site|page|app)?|site|app(?:lication)?|page|pages|screen|screens|logo|brand(?:ing| identity)?|design|redesign|revamp|ui|ux|figma|wireframe|mockup|prototype|build|rebuild|make|create|develop|code|implement|integrate|integration|migrat(?:e|ion)|deploy|launch|host(?:ing)?|setup|configure|automat(?:e|ion)|workflow|need|require|looking for|hiring|quote|proposal|scope|brief|project|product|saas|mvp|store|shop|e-?commerce|checkout|cart|payment|stripe|booking|calendar|system|portal|cms|wordpress|shopify|webflow|react|next\.?js|flutter|dashboard|software|admin|crm|poster|flyer|brochure|banner|thumbnail|deck|slides|illustration|packaging|video|animation|portfolio|platform|tool|bot|chatbot|api|backend|frontend|database|server|feature|features|deliverable|deliverables|deadline|budget|client|login|signup|auth|analytics|seo|car|vehicle|hardware|robot|drone|furniture|house|room|event|conference|wedding|workshop|campaign|marketing|podcast|course|book|research|audit|consult(?:ing)?|custom)\b/i;
+  /\b(web(?:site|page|app)?|site|app(?:lication)?|page|pages|screen|screens|logo|brand(?:ing| identity)?|design|redesign|revamp|ui|ux|figma|wireframe|mockup|prototype|build|rebuild|make|create|develop|code|implement|integrate|integration|migrat(?:e|ion)|deploy|launch|host(?:ing)?|setup|set up|configure|automat(?:e|ion)|workflow|need|require|looking for|hiring|quote|proposal|scope|brief|project|product|saas|mvp|store|shop|e-?commerce|checkout|cart|payment|stripe|booking|calendar|system|portal|cms|wordpress|shopify|webflow|react|next\.?js|flutter|dashboard|software|admin|crm|poster|flyer|brochure|banner|thumbnail|deck|slides|illustration|packaging|video|animation|portfolio|platform|tool|bot|chatbot|api|backend|frontend|database|server|feature|features|deliverable|deliverables|deadline|budget|client|login|signup|auth|analytics|seo|car|vehicle|hardware|robot|drone|furniture|house|room|kitchen|remodel|renovat(?:e|ion)|install(?:ation)?|repair|event|conference|wedding|workshop|campaign|marketing|podcast|course|book|research|audit|consult(?:ing)?|custom|business|startup|studio|sell|open(?:ing)?|plan(?:ning)?|help)\b/i;
 
 const OPTIONAL_MARKER_RE = /\b(maybe|might|possibly|probably|not sure|if possible|perhaps|optional(?:ly)?|or maybe|could also)\b/i;
 
@@ -810,6 +810,19 @@ const STOPWORDS = new Set([
   'who', 'how', 'are', 'will', 'can', 'could', 'need', 'want', 'have', 'does', 'any',
 ]);
 
+const REPLY_TOPIC_HINTS: ReadonlyArray<[RegExp, RegExp]> = [
+  [/\b(budget|cost|price|range|ceiling)\b/i, /(\$|usd|eur|inr|rs|£|\b\d[\d,]*\s*(?:k|usd|eur|inr|dollars?|rupees?)\b|\bbudget\b)/i],
+  [/\b(deadline|date|schedule|timeline|when)\b/i, new RegExp(DATE_RE.source + '|\\b(week|month|days?|q[1-4]|asap|soon)\\b', 'i')],
+  [/\b(powertrain|drivetrain|electric|gas|hybrid|street|road|track)\b/i, /\b(electric|ev|hybrid|gas|diesel|petrol|street|track|off[- ]?road|prototype|scale|rc)\b/i],
+  [/\b(parts|materials|components|inputs|supplied|sourcing)\b/i, /\b(parts|materials|chassis|donor|suppl(?:y|ied)|procure|we have|we will|buy|included)\b/i],
+  [/\b(platform|android|ios|mobile|phone)\b/i, /\b(android|ios|iphone|ipad|web|cross[- ]platform|mobile|desktop|responsive)\b/i],
+  [/\b(format|formats|size|sizes|dimensions)\b/i, /\b(png|svg|pdf|figma|jpg|jpeg|mp4|mov|1080p|4k|16:9|9:16|px|cm|mm)\b/i],
+  [/\b(hosting|domain|deploy|server|stack|environment)\b/i, /\b(host|hosting|domain|cloudflare|vercel|netlify|aws|godaddy|namecheap|already have)\b/i],
+  [/\b(content|copy|images|footage|script|assets)\b/i, /\b(content|copy|text|photos?|images?|assets?|script|footage|we will|provide|send)\b/i],
+  [/\b(done|finished|acceptance|safety|compliance|inspection)\b/i, /\b(done when|finished|approved|tested|passed|inspection|street[- ]legal|certified|safety)\b/i],
+  [/\b(login|sign[- ]in|auth|roles|accounts)\b/i, /\b(login|sign[- ]?in|google|sso|email|password|admin|role|account|no login)\b/i],
+];
+
 /**
  * Local deterministic fallback for pasted client replies when AI is unavailable.
  * Only proposes updates whose quote appears verbatim in the reply text.
@@ -822,21 +835,26 @@ export function extractReplyWithRules(
   const clauses = normalized
     .split(/\n+|(?<=[.!?;])\s+/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 3);
+    .filter((s) => s.length >= 2);
 
   const rawUpdates: Array<{ id: string; answer: string; quote: string }> = [];
   const usedQuotes = new Set<string>();
 
   for (const pt of openPoints) {
-    const titleWords = normKey(pt.title + ' ' + pt.question)
+    const ptText = `${pt.title} ${pt.question}`;
+    const titleWords = normKey(ptText)
       .split(' ')
       .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
 
     let matchedClause = '';
-    if (normKey(pt.title).includes('deadline') || normKey(pt.question).includes('date')) {
-      DATE_RE.lastIndex = 0;
-      matchedClause = clauses.find((c) => DATE_RE.test(c)) ?? '';
-      DATE_RE.lastIndex = 0;
+    for (const [ptRe, replyRe] of REPLY_TOPIC_HINTS) {
+      if (ptRe.test(ptText)) {
+        const hit = clauses.find((c) => !usedQuotes.has(c) && replyRe.test(c));
+        if (hit) {
+          matchedClause = hit;
+          break;
+        }
+      }
     }
 
     if (!matchedClause) {
@@ -859,6 +877,14 @@ export function extractReplyWithRules(
         answer: matchedClause.slice(0, 1000),
         quote: matchedClause.slice(0, 1000),
       });
+    }
+  }
+
+  // If the user pasted a short direct answer to a single open question, match it verbatim
+  if (rawUpdates.length === 0 && openPoints.length === 1 && clauses.length >= 1) {
+    const direct = normalized.trim().slice(0, 1000);
+    if (direct && isExactQuote(normalized, direct)) {
+      rawUpdates.push({ id: openPoints[0].id, answer: direct, quote: direct });
     }
   }
 

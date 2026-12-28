@@ -2,6 +2,8 @@ import type { ConcreteProjectType } from '../shared/schema';
 
 export const GROQ_MODEL = 'openai/gpt-oss-20b';
 export const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
+export const WORKERS_AI_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct' as const;
+export const WORKERS_AI_WHISPER_MODEL = '@cf/openai/whisper' as const;
 
 export function delimitData(tag: string, raw: string): string {
   const safe = raw.replace(new RegExp(`</?\\s*${tag}\\b[^>]*>`, 'gi'), `[removed-${tag}-tag]`);
@@ -16,8 +18,8 @@ Rules:
 4. Copy every quote verbatim (exact characters) from <REQUEST_DATA>. Never include [email] or [phone] placeholders in quotes. If you cannot copy an exact quote, do not mark the point "confirmed".
 5. Mark a point "confirmed" ONLY if it is explicitly stated in the data with an exact verbatim quote, and it is NOT vague, optional, or contradicted. Quote the shortest clear verbatim phrase proving that requirement without sweeping unrelated vague adjectives into the quote.
 6. Mark vague, optional, contradictory, or ambiguous items "unclear".
-7. Mark missing essential decisions for THIS specific request "missing" with quotes: []. Ask ONLY the questions actually needed for the subject (e.g. 2 questions if the brief is already detailed, or 5-8 sharp questions if the request is broad or underspecified). Never force web/app questions (like hosting, mobile layout, or pages) onto non-web projects (such as physical builds, vehicles, events, hardware, or services).
-8. Write each "question" directly and specifically for the client's exact project.
+7. Mark missing essential decisions for THIS specific request "missing" with quotes: []. Ask ONLY the questions actually needed for the subject (e.g. 2 questions if the brief is already detailed, or 5-8 sharp questions covering type/purpose, key specs, materials/inputs, budget, timeline, and acceptance criteria if the request is broad or underspecified). Never force web/app questions (like hosting, mobile layout, or pages) onto non-web projects (such as physical builds, vehicles, events, hardware, or services).
+8. Write each "question" directly and specifically for the client's exact project, write "impact" as a clear short consequence phrase (4-12 words), and set realistic "risk" (3 = high blocker, 2 = medium, 1 = low).
 9. Never infer or invent dates, prices, features, or owners that are not in the data.
 10. Return at most 25 concise points in strictly valid JSON matching the provided schema (titles under 120 characters, why under 200 characters).`;
 

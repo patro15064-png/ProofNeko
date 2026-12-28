@@ -1,5 +1,6 @@
 import { handleAnalyze } from './analyze';
 import { handleReply } from './reply';
+import { handleTranscribe } from './transcribe';
 import {
   type Env,
   checkSameOriginJson,
@@ -17,16 +18,18 @@ export default {
       if (request.method !== 'GET') {
         return jsonResponse({ error: 'bad_input' }, 405);
       }
+      const aiMode = env.GROQ_API_KEY?.trim() ? 'groq' : env.AI ? 'workers-ai' : 'rules';
       return jsonResponse(
         {
           ok: true,
           turnstileSiteKey: env.TURNSTILE_SITE_KEY || '',
+          aiMode,
         },
         200
       );
     }
 
-    if (url.pathname === '/api/analyze' || url.pathname === '/api/reply') {
+    if (url.pathname === '/api/analyze' || url.pathname === '/api/reply' || url.pathname === '/api/transcribe') {
       if (request.method !== 'POST') {
         return jsonResponse({ error: 'bad_input' }, 405);
       }
@@ -45,9 +48,9 @@ export default {
       }
 
       try {
-        return url.pathname === '/api/analyze'
-          ? await handleAnalyze(request, env)
-          : await handleReply(request, env);
+        if (url.pathname === '/api/analyze') return await handleAnalyze(request, env);
+        if (url.pathname === '/api/reply') return await handleReply(request, env);
+        return await handleTranscribe(request, env);
       } catch {
         return jsonResponse({ error: 'ai_unavailable' }, 503);
       }

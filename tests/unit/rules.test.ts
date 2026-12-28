@@ -183,4 +183,18 @@ describe('rules.ts — fixtures, domains, and invariants', () => {
     expect(resolveType('Develop a Python webhook integration and PostgreSQL pipeline.', 'Auto')).toBe('Software');
     expect(resolveType('Prepare a market feasibility consulting report for our retail launch.', 'Auto')).toBe('General');
   });
+
+  it('matches natural client reply answers (budgets, powertrains, platforms) with verbatim quotes', () => {
+    const open = [
+      { id: 'b1', title: 'Budget range', question: 'What budget range are you working within' },
+      { id: 'p1', title: 'Powertrain and road use', question: 'What drivetrain is this' },
+      { id: 'd1', title: 'Deadline', question: 'What date do you need it by' },
+    ];
+    const reply = 'We want an electric track build. Budget is $15,000. Target date is 2027-06-10.';
+    const updates = extractReplyWithRules(reply, open);
+    expect(updates).toHaveLength(3);
+    expect(updates.find((u) => u.id === 'b1')?.quote).toBe('Budget is $15,000.');
+    expect(updates.find((u) => u.id === 'p1')?.quote).toBe('We want an electric track build.');
+    expect(updates.find((u) => u.id === 'd1')?.quote).toBe('Target date is 2027-06-10.');
+  });
 });

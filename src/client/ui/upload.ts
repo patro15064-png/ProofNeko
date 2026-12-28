@@ -1,11 +1,33 @@
 import { MAX_FILE_BYTES } from '../../shared/schema';
+import { callTranscribeApi } from './api';
 import { toast } from './escape';
+import { getTurnstileToken, resetTurnstile } from './turnstile';
+
+interface SpeechRecognitionResultItem {
+  transcript: string;
+}
+
+interface SpeechRecognitionResult {
+  readonly isFinal?: boolean;
+  readonly length: number;
+  readonly [index: number]: SpeechRecognitionResultItem;
+}
+
+interface SpeechRecognitionEventLike {
+  readonly resultIndex?: number;
+  readonly results: ArrayLike<SpeechRecognitionResult>;
+}
+
+interface SpeechRecognitionErrorLike {
+  readonly error?: string;
+}
 
 interface SpeechRecognitionLike {
   lang: string;
   continuous: boolean;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  interimResults?: boolean;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((ev: SpeechRecognitionErrorLike) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
@@ -22,9 +44,12 @@ declare global {
 
 let activeAudioUrl: string | null = null;
 let activeRecognition: SpeechRecognitionLike | null = null;
+let activeRecorder: MediaRecorder | null = null;
+let activeStream: MediaStream | null = null;
 
 const AUDIO_EXT_RE = /\.(mp3|wav|m4a|aac|ogg|opus|flac|weba|webm)$/i;
 const TEXT_EXT_RE = /\.(txt|md|markdown|eml|csv|tsv|json|log|rtf)$/i;
+const MAX_TRANSCRIBE_RAW_BYTES = 1_500_000;
 
 function looksBinary(text: string): boolean {
   if (text.includes('\u0000')) return true;
@@ -35,6 +60,27 @@ function looksBinary(text: string): boolean {
     if ((code < 9 || (code > 13 && code < 32)) && code !== 27) ctrl++;
   }
   return sampleLen > 0 && ctrl / sampleLen > 0.05;
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer();
+  if (buf.byteLength > MAX_TRANSCRIBE_RAW_BYTES) {
+    throw new Error('Audio is over 1.5 MB.');
+  }
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function appendTranscript(msgEl: HTMLTextAreaElement | null, text: string, onUpdated: () => void): void {
+  const clean = text.trim();
+  if (!msgEl || !clean) return;
+  msgEl.value += (msgEl.value && !/\s$/.test(msgEl.value) ? ' ' : '') + clean;
+  onUpdated();
 }
 
 export async function extractFileText(file: File): Promise<string> {
@@ -115,11 +161,42 @@ export async function handleFileUpload(
         const audio = document.createElement('audio');
         audio.controls = true;
         audio.src = activeAudioUrl;
+        audEl.append(audio);
+
+        if (file.size <= MAX_TRANSCRIBE_RAW_BYTES) {
+          const transcribeBtn = document.createElement('button');
+          transcribeBtn.type = 'button';
+          transcribeBtn.textContent = 'Transcribe audio';
+          transcribeBtn.addEventListener('click', async () => {
+            transcribeBtn.disabled = true;
+            transcribeBtn.textContent = 'Transcribing…';
+            try {
+              const b64 = await blobToBase64(file);
+              const res = await callTranscribeApi(b64, getTurnstileToken());
+              resetTurnstile();
+              if (res.ok && res.text) {
+                appendTranscript(msgEl, res.text, onUpdated);
+                toast('Audio transcribed — check the text below.');
+              } else {
+                toast('Could not transcribe audio right now. Play it and type below.');
+              }
+            } catch {
+              toast('Could not transcribe this audio file.');
+            } finally {
+              transcribeBtn.disabled = false;
+              transcribeBtn.textContent = 'Transcribe audio';
+            }
+          });
+          audEl.append(transcribeBtn);
+        }
+
         const note = document.createElement('p');
         note.className = 'small';
         note.textContent =
-          'Automatic transcription of uploaded audio is planned for Round 3. Play it and type or dictate the words below.';
-        audEl.append(audio, note);
+          file.size <= MAX_TRANSCRIBE_RAW_BYTES
+            ? 'Click “Transcribe audio” or play it and edit the text below.'
+            : 'Audio over 1.5 MB can be played here while you type or dictate below.';
+        audEl.append(note);
       }
       return;
     }
@@ -143,46 +220,165 @@ export async function handleFileUpload(
   }
 }
 
+async function startRecorderFallback(
+  button: HTMLButtonElement,
+  msgEl: HTMLTextAreaElement | null,
+  onUpdated: () => void
+): Promise<void> {
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    toast('Microphone recording is not supported in this browser.');
+    return;
+  }
+
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    const name = err instanceof DOMException ? err.name : '';
+    if (name === 'NotAllowedError' || name === 'SecurityError') {
+      toast('Microphone permission was denied. Allow mic access in browser settings.');
+    } else if (name === 'NotFoundError') {
+      toast('No microphone was found.');
+    } else {
+      toast('Could not start microphone recording.');
+    }
+    return;
+  }
+
+  activeStream = stream;
+  const chunks: BlobPart[] = [];
+  const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+    ? 'audio/webm;codecs=opus'
+    : MediaRecorder.isTypeSupported('audio/webm')
+      ? 'audio/webm'
+      : '';
+  const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  activeRecorder = recorder;
+
+  const stopTracks = () => {
+    stream.getTracks().forEach((t) => t.stop());
+    if (activeStream === stream) activeStream = null;
+  };
+
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+  };
+
+  recorder.onstop = async () => {
+    activeRecorder = null;
+    stopTracks();
+    button.disabled = true;
+    button.textContent = 'Transcribing…';
+    try {
+      const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+      if (blob.size === 0) {
+        toast('No audio was recorded. Speak clearly and try again.');
+        return;
+      }
+      const b64 = await blobToBase64(blob);
+      const res = await callTranscribeApi(b64, getTurnstileToken());
+      resetTurnstile();
+      if (res.ok && res.text) {
+        appendTranscript(msgEl, res.text, onUpdated);
+        toast('Dictation transcribed.');
+      } else if (res.ok) {
+        toast('No speech detected in the recording.');
+      } else if (res.error === 'verification_needed') {
+        toast('Complete the human verification check below, then try dictating again.');
+      } else {
+        toast('Voice transcription service is unavailable right now. Type or paste your text instead.');
+      }
+    } catch (err) {
+      toast(err instanceof Error && err.message.includes('1.5 MB') ? 'Recording was too long (over 1.5 MB).' : 'Could not transcribe recording.');
+    } finally {
+      button.disabled = false;
+      button.textContent = '🎤 Dictate';
+    }
+  };
+
+  recorder.onerror = () => {
+    activeRecorder = null;
+    stopTracks();
+    button.disabled = false;
+    button.textContent = '🎤 Dictate';
+    toast('Microphone recording failed.');
+  };
+
+  recorder.start();
+  button.textContent = '■ Stop dictation';
+  toast('Recording… click “Stop dictation” when finished.');
+}
+
 export function toggleDictation(
   button: HTMLButtonElement,
   msgEl: HTMLTextAreaElement | null,
   onUpdated: () => void
 ): void {
-  const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Ctor) {
-    toast('Dictation is not supported in this browser. Try Chrome.');
+  if (activeRecorder) {
+    activeRecorder.stop();
     return;
   }
   if (activeRecognition) {
     activeRecognition.stop();
     return;
   }
+
+  const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Ctor) {
+    void startRecorderFallback(button, msgEl, onUpdated);
+    return;
+  }
+
+  let switchedToRecorder = false;
   try {
     const rec = new Ctor();
     activeRecognition = rec;
-    rec.lang = 'en-IN';
+    rec.lang = navigator.language?.startsWith('en') ? navigator.language : 'en-US';
     rec.continuous = true;
+    rec.interimResults = false;
+
     rec.onresult = (e) => {
-      if (!msgEl || e.results.length === 0) return;
-      const last = e.results[e.results.length - 1];
-      const transcript = last?.[0]?.transcript ?? '';
-      if (transcript) {
-        msgEl.value += (msgEl.value ? ' ' : '') + transcript;
-        onUpdated();
+      const startIdx = e.resultIndex ?? 0;
+      for (let i = startIdx; i < e.results.length; i++) {
+        const item = e.results[i];
+        if (item?.isFinal === false) continue;
+        const transcript = item?.[0]?.transcript ?? '';
+        appendTranscript(msgEl, transcript, onUpdated);
       }
     };
-    rec.onerror = () => {
-      toast('The microphone could not be used. Check browser microphone permissions.');
-    };
-    rec.onend = () => {
+
+    rec.onerror = (ev) => {
+      const errCode = ev?.error ?? '';
       activeRecognition = null;
       button.textContent = '🎤 Dictate';
+      if (errCode === 'network' || errCode === 'service-not-allowed') {
+        switchedToRecorder = true;
+        void startRecorderFallback(button, msgEl, onUpdated);
+        return;
+      }
+      if (errCode === 'not-allowed' || errCode === 'permission-denied') {
+        toast('Microphone access was denied. Allow mic permission in browser settings.');
+      } else if (errCode === 'audio-capture') {
+        toast('No microphone was found.');
+      } else if (errCode === 'no-speech') {
+        toast('No speech detected. Try speaking closer to the mic.');
+      } else if (errCode !== 'aborted') {
+        toast('The microphone could not be used. Check browser microphone permissions.');
+      }
     };
+
+    rec.onend = () => {
+      activeRecognition = null;
+      if (!switchedToRecorder) {
+        button.textContent = '🎤 Dictate';
+      }
+    };
+
     rec.start();
     button.textContent = '■ Stop dictation';
   } catch {
     activeRecognition = null;
     button.textContent = '🎤 Dictate';
-    toast('The microphone could not be used. Check browser microphone permissions.');
+    void startRecorderFallback(button, msgEl, onUpdated);
   }
 }

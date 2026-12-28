@@ -18,7 +18,7 @@ export default defineConfig({
     : {
         webServer: {
           command:
-            'node node_modules/wrangler/bin/wrangler.js dev --port 8787 --ip 127.0.0.1 --var ALLOW_DEV_NO_TURNSTILE:true --var TURNSTILE_SITE_KEY:',
+            'node node_modules/wrangler/bin/wrangler.js dev --local --port 8787 --ip 127.0.0.1 --var ALLOW_DEV_NO_TURNSTILE:true --var TURNSTILE_SITE_KEY:',
           env: {
             ...process.env,
             XDG_CONFIG_HOME: path.resolve('.wrangler/xdg'),

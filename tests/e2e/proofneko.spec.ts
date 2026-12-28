@@ -657,4 +657,51 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
       expect(await tooLong.json()).toEqual({ error: 'too_long' });
     }
   });
+
+  test('Dictate button falls back to MediaRecorder + /api/transcribe when SpeechRecognition is unavailable', async ({ page }) => {
+    await page.addInitScript(() => {
+      // Remove SpeechRecognition and stub getUserMedia + MediaRecorder
+      delete (window as unknown as Record<string, unknown>).SpeechRecognition;
+      delete (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: {
+          getUserMedia: async () => ({
+            getTracks: () => [{ stop: () => {} }],
+          }),
+        },
+      });
+
+      class FakeMediaRecorder {
+        mimeType = 'audio/webm';
+        ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+        onstop: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        static isTypeSupported() {
+          return true;
+        }
+        start() {}
+        stop() {
+          this.ondataavailable?.({ data: new Blob(['fake-audio-payload'], { type: 'audio/webm' }) });
+          this.onstop?.();
+        }
+      }
+      (window as unknown as Record<string, unknown>).MediaRecorder = FakeMediaRecorder;
+    });
+
+    await page.route('**/api/transcribe', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ text: 'I need a custom electric car with a safety cage.' }),
+      });
+    });
+
+    await page.goto('/#/new');
+    await page.getByRole('button', { name: /Dictate/ }).click();
+    await expect(page.getByRole('button', { name: /Stop dictation/ })).toBeVisible();
+    await page.getByRole('button', { name: /Stop dictation/ }).click();
+    await expect(page.locator('#msg')).toHaveValue('I need a custom electric car with a safety cage.');
+  });
 });

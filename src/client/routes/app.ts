@@ -86,7 +86,7 @@ function buildQuestions(c: CaseRecord): string {
 function buildExportDoc(c: CaseRecord, md: boolean): string {
   const header = `${md ? '# ' : ''}${c.title}\n${
     c.approved ? `Approved ${c.approved} (a record, not a legal signature)\n` : 'Draft\n'
-  }Engine: ${c.engine === 'ai' ? 'Groq AI + code quote check' : 'Rules only (local fallback)'}\n\n`;
+  }Engine: ${c.engine === 'ai' ? 'AI + code quote check' : 'Rules only (local fallback)'}\n\n`;
 
   const body = (['confirmed', 'added', 'unclear', 'missing'] as const)
     .map((s) =>
@@ -203,7 +203,7 @@ export function initAppRouter(): void {
           ).join('')}</div>
           <label class="consent-label"><input type="checkbox" id="ok"> <span>I am 18 or older, have checked this text and removed confidential details. Emails and phone numbers are masked before sending, but names and other details are not caught.</span></label>
           <div id="turnstile-box"></div>
-          <p class="small">Text you submit is sent through our server to Groq for AI analysis. If AI is unavailable, times out (20 s) or is rate limited, ProofNeko falls back to local rules in your browser.</p>
+          <p class="small">Text you submit is analysed by Cloudflare Workers AI by default (or Groq when configured), with quote verification in code. If AI is unavailable, ProofNeko falls back to local rules in your browser.</p>
           <div id="err" class="warn" hidden role="alert"></div>
           <div class="tabs">
             <button type="button" class="btn go" data-a="run">Analyse request</button>
@@ -397,7 +397,7 @@ export function initAppRouter(): void {
           <hr style="border:0;border-top:1px dashed #374151;margin:18px 0">
           <label for="rt">Or paste the client’s reply text</label>
           <textarea id="rt" rows="4" maxlength="${MAX_TEXT_LENGTH}" placeholder="Paste what the client wrote back (e.g. from email or WhatsApp)..."></textarea>
-          <p class="small">Reply text is masked for emails/phones and sent to Groq through our server to match answers with verbatim quotes.</p>
+          <p class="small">Reply text is masked for emails/phones and analysed by AI through our server to match answers with verbatim quotes (with local quote matching as fallback).</p>
           <button type="button" data-a="parse-reply">Extract answers from reply text</button>
         </div>
         ${replyHtml}`;
@@ -552,7 +552,7 @@ export function initAppRouter(): void {
         <h1>Privacy</h1>
         <p>ProofNeko is for people aged 18 or over. There are no accounts, ads, analytics, or third-party fonts.</p>
         <p class="small"><strong>Saved cases:</strong> Case files stay in this browser’s local storage under key <code>pn2</code>. Clicking “Delete all” removes every stored case.</p>
-        <p class="small"><strong>AI analysis:</strong> When you analyse a request or paste a client reply, the masked text is sent through our Cloudflare Worker to Groq (with Zero Data Retention requested in our Groq console settings). Emails and phone numbers are masked in the browser before sending, but names, addresses, and other personal details are not automatically caught — remove confidential details before submitting. Requests and replies are never logged by our server. If Groq is unavailable, local rules run in your browser instead.</p>
+        <p class="small"><strong>AI analysis &amp; dictation:</strong> When you analyse a request, paste a client reply, or use audio transcription, the masked text or recorded voice clip is processed by Cloudflare Workers AI by default (or Groq when configured on the server). Emails and phone numbers are masked in the browser before sending, but names, addresses, and other personal details are not automatically caught — remove confidential details before submitting. Requests, replies, and audio are never logged or stored by our server. If AI is unavailable, local rules run in your browser instead.</p>
         <p class="small"><strong>Landing word scan:</strong> The preview scan on the landing page stays strictly local in your browser and never sends text to any server.</p>
         <p class="small"><strong>Client and reply links:</strong> Links carry the brief data inside the URL itself, so anyone holding a link can read it and it cannot be revoked or deleted once shared. Replies are labelled “Client reply, not identity verified”.</p>
         <p class="small"><strong>Files &amp; dictation:</strong> TXT, PDF, and DOCX files are read locally in your browser with PDF evaluation disabled. Dictation uses your browser’s speech recognition service, which may process audio online.</p>

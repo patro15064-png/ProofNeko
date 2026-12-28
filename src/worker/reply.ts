@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ReplyRequestSchema, ReplyUpdateSchema } from '../shared/schema';
 import { maskContactInfo } from '../shared/mask';
 import { verifyReplyUpdates } from '../shared/verify';
-import { callGroqJson } from './analyze';
+import { runAiJson } from './analyze';
 import {
   REPLY_JSON_SCHEMA,
   REPLY_SYSTEM_PROMPT,
@@ -41,8 +41,7 @@ export async function handleReply(request: Request, env: Env): Promise<Response>
     return jsonResponse({ error: 'bad_input' }, 403);
   }
 
-  const apiKey = env.GROQ_API_KEY?.trim();
-  if (!apiKey) {
+  if (!env.GROQ_API_KEY?.trim() && !env.AI) {
     return jsonResponse({ error: 'ai_unavailable' }, 503);
   }
 
@@ -52,24 +51,24 @@ export async function handleReply(request: Request, env: Env): Promise<Response>
     title: maskContactInfo(p.title),
     question: maskContactInfo(p.question),
   }));
-  const groq = await callGroqJson(
-    apiKey,
+  const aiRes = await runAiJson(
+    env,
     REPLY_SYSTEM_PROMPT,
     buildReplyUserPrompt(maskedReply, maskedPoints),
     REPLY_JSON_SCHEMA
   );
 
-  if (!groq.ok) {
-    logEvent('reply_groq_failed', { rateLimited: groq.rateLimited });
+  if (!aiRes.ok) {
+    logEvent('reply_ai_failed', { rateLimited: aiRes.rateLimited });
     return jsonResponse(
-      { error: groq.rateLimited ? 'rate_limited' : 'ai_unavailable' },
-      groq.rateLimited ? 429 : 503
+      { error: aiRes.rateLimited ? 'rate_limited' : 'ai_unavailable' },
+      aiRes.rateLimited ? 429 : 503
     );
   }
 
   let parsedJson: unknown;
   try {
-    parsedJson = JSON.parse(groq.content);
+    parsedJson = JSON.parse(aiRes.content);
   } catch {
     return jsonResponse({ error: 'ai_unavailable' }, 503);
   }
@@ -84,6 +83,6 @@ export async function handleReply(request: Request, env: Env): Promise<Response>
     .filter((u) => u.verified)
     .map(({ id, answer, quote }) => ({ id, answer, quote }));
 
-  logEvent('reply_ok', { updates: verified.length });
+  logEvent('reply_ok', { updates: verified.length, provider: aiRes.provider });
   return jsonResponse({ updates: verified }, 200);
 }

@@ -36,7 +36,7 @@ describe('Worker API & security invariants', () => {
   it('returns ok and security headers on GET /api/health', async () => {
     const res = await worker.fetch(new Request('https://proofneko.example/api/health'), makeEnv());
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, turnstileSiteKey: '' });
+    expect(await res.json()).toEqual({ ok: true, turnstileSiteKey: '', aiMode: 'groq' });
     expect(res.headers.get('Content-Security-Policy')).not.toContain("'unsafe-eval'");
     expect(res.headers.get('Content-Security-Policy')).toContain("script-src 'self' https://challenges.cloudflare.com");
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
@@ -304,5 +304,63 @@ describe('Worker API & security invariants', () => {
     const data = (await res.json()) as { engine: string; points: Array<{ title: string; status: string }> };
     expect(data.engine).toBe('ai');
     expect(data.points.some((p) => p.status === 'confirmed' && p.title.includes('Revamp checkout flow'))).toBe(true);
+  });
+
+  it('uses built-in Workers AI default model when GROQ_API_KEY is absent and still enforces quote verification', async () => {
+    const aiMock = {
+      run: vi.fn(async () => ({
+        response: JSON.stringify({
+          points: [
+            {
+              status: 'confirmed',
+              title: 'Build a car',
+              quotes: ['build a car'],
+              risk: 1,
+              impact: 'Stated',
+              question: 'Confirm car build?',
+              why: 'Exact match',
+            },
+            {
+              status: 'confirmed',
+              title: 'V8 engine included',
+              quotes: ['twin-turbo V8 engine'],
+              risk: 3,
+              impact: 'AI guessed',
+              question: 'Which engine?',
+              why: 'Hallucinated',
+            },
+          ],
+        }),
+      })),
+    } as unknown as Ai;
+
+    const res = await worker.fetch(
+      makePost('/api/analyze', { text: 'I need to build a car for track racing.', type: 'Auto', turnstileToken: '' }),
+      makeEnv({ GROQ_API_KEY: undefined, AI: aiMock })
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      engine: string;
+      provider: string;
+      points: Array<{ title: string; status: string }>;
+    };
+    expect(data.engine).toBe('ai');
+    expect(data.provider).toBe('workers-ai');
+    expect(data.points.find((p) => p.title === 'Build a car')?.status).toBe('confirmed');
+    expect(data.points.find((p) => p.title === 'V8 engine included')?.status).toBe('unclear');
+  });
+
+  it('transcribes voice audio via Workers AI Whisper on POST /api/transcribe', async () => {
+    const aiMock = {
+      run: vi.fn(async () => ({ text: 'Build a custom electric car by July 2027.' })),
+    } as unknown as Ai;
+
+    const audioBase64 = btoa('fake-audio-bytes-for-test');
+    const res = await worker.fetch(
+      makePost('/api/transcribe', { audioBase64, turnstileToken: '' }),
+      makeEnv({ GROQ_API_KEY: undefined, AI: aiMock })
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ text: 'Build a custom electric car by July 2027.' });
   });
 });

@@ -69,3 +69,8 @@ Verified against `https://registry.npmjs.org/<pkg>` publish timestamps on or bef
 - Updated `wrangler.jsonc` `compatibility_date` from `2026-12-28` to `2026-12-22` (the newest compatibility date supported by the installed `workerd` runtime in `wrangler 4.173.1`) so `wrangler dev` runs cleanly locally.
 - Verified in Groq docs (`console.groq.com` reasoning & structured outputs) that `openai/gpt-oss-20b` defaults to `reasoning_effort: "medium"` and counts reasoning tokens inside `max_completion_tokens`. Set `reasoning_effort: "low"` and `max_completion_tokens: 3200` in `src/worker/analyze.ts`, and aligned `AiAnalyzeOutputSchema` max lengths with `PointSchema` so valid structured JSON outputs are not truncated or rejected.
 
+### Default Built-in AI (`env.AI` Cloudflare Workers AI) & Universal Dictation
+- Added native Cloudflare Workers AI binding (`"ai": { "binding": "AI" }`) in `wrangler.jsonc` so anyone opening ProofNeko gets real AI brief analysis, reply extraction (`@cf/meta/llama-4-scout-17b-16e-instruct`), and voice dictation fallback (`@cf/openai/whisper` via `POST /api/transcribe`) by default without needing an external API key.
+- Verified against Cloudflare Workers AI pricing docs (`developers.cloudflare.com/workers-ai/platform/pricing/`): the Workers Free plan includes **10,000 Neurons/day** (resets `00:00 UTC`) with no credit card required and fails with an error rather than billing if exhausted.
+- When `GROQ_API_KEY` is configured as a Wrangler secret, Groq runs first with Workers AI as fallback, followed by local `rules.ts` fallback if AI is unavailable. All AI outputs still pass `verifyPoints` / `verifyReplyUpdates` ("No proof, no Confirmed").
+

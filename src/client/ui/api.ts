@@ -96,3 +96,34 @@ export async function callReplyApi(
     window.clearTimeout(timer);
   }
 }
+
+export async function callTranscribeApi(
+  audioBase64: string,
+  turnstileToken: string
+): Promise<{ ok: true; text: string } | { ok: false; error: ApiErrorCode | 'network' | 'timeout' | 'verification_needed' }> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  try {
+    const res = await fetch('/api/transcribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioBase64, turnstileToken }),
+      signal: controller.signal,
+    });
+    if (res.status === 403) {
+      return { ok: false, error: 'verification_needed' };
+    }
+    const raw = (await res.json().catch(() => null)) as { text?: string; error?: ApiErrorCode } | null;
+    if (!res.ok || !raw || typeof raw.text !== 'string') {
+      return { ok: false, error: raw?.error ?? 'ai_unavailable' };
+    }
+    return { ok: true, text: raw.text };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { ok: false, error: 'timeout' };
+    }
+    return { ok: false, error: 'network' };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
