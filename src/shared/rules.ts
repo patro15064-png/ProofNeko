@@ -1,12 +1,15 @@
-import type { ConcreteProjectType, Point, ProjectType, Risk } from './schema';
+import type { ConcreteProjectType, Point, ProjectType, ProofStats, Risk, ScopeChange } from './schema';
 import {
   CONTRADICTION_TOPICS,
   INSTRUCTION_LIKE_RE,
   VAGUE_TERMS_RE,
+  findContradictionTopics,
   isExactQuote,
   normalizeForProof,
   verifyPoints,
+  verifyPointsWithStats,
   verifyReplyUpdates,
+  verifyScopeChanges,
 } from './verify';
 
 export function makeId(): string {
@@ -794,14 +797,18 @@ function normKey(s: string): string {
  * boilerplate `missing` gaps are not blindly stacked on top, while rule-side
  * safety warnings (contradictions, dates, vague words, injections) are preserved.
  */
-export function mergeAndVerifyPoints(aiPoints: Point[], rulePoints: Point[], requestText: string): Point[] {
-  const verifiedAi = verifyPoints(aiPoints, requestText);
+export function mergeAndVerifyPointsWithStats(
+  aiPoints: Point[],
+  rulePoints: Point[],
+  requestText: string
+): { points: Point[]; stats: ProofStats } {
+  const aiCheck = verifyPointsWithStats(aiPoints, requestText);
   const verifiedRules = verifyPoints(rulePoints, requestText);
-  const aiHasMissing = verifiedAi.some((p) => p.status === 'missing');
+  const aiHasMissing = aiCheck.points.some((p) => p.status === 'missing');
   const merged: Point[] = [];
   const seenKeys = new Set<string>();
 
-  for (const p of verifiedAi) {
+  for (const p of aiCheck.points) {
     const key = `${p.status}:${normKey(p.title)}`;
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
@@ -819,7 +826,11 @@ export function mergeAndVerifyPoints(aiPoints: Point[], rulePoints: Point[], req
     merged.push(p);
   }
 
-  return verifyPoints(merged, requestText);
+  return { points: verifyPoints(merged, requestText), stats: aiCheck.stats };
+}
+
+export function mergeAndVerifyPoints(aiPoints: Point[], rulePoints: Point[], requestText: string): Point[] {
+  return mergeAndVerifyPointsWithStats(aiPoints, rulePoints, requestText).points;
 }
 
 /**
@@ -925,4 +936,184 @@ export function extractReplyWithRules(
   return verifyReplyUpdates(rawUpdates, normalized, validIds)
     .filter((u) => u.verified)
     .map(({ id, answer, quote }) => ({ id, answer, quote }));
+}
+
+export interface ReadinessVerdict {
+  level: 'not_ready' | 'needs_clarification' | 'ready';
+  label: string;
+  summary: string;
+}
+
+/**
+ * Deterministic readiness stamp derived strictly from current brief points.
+ */
+export function getReadinessVerdict(points: Point[]): ReadinessVerdict {
+  const open = sortOpenPoints(points);
+  const highOpen = open.filter((p) => p.risk === 3).length;
+  const hasContradiction = open.some((p) => p.title.toLowerCase().includes('contradiction') || p.title.toLowerCase().includes('conflicting dates'));
+
+  if (highOpen > 0 || hasContradiction) {
+    return {
+      level: 'not_ready',
+      label: 'Not ready to start',
+      summary: `${highOpen} high-risk open item${highOpen === 1 ? '' : 's'}${hasContradiction ? ' and a conflict' : ''} should be resolved before work begins.`,
+    };
+  }
+  if (open.length > 0) {
+    return {
+      level: 'needs_clarification',
+      label: 'Needs clarification',
+      summary: `${open.length} open question${open.length === 1 ? '' : 's'} remain to confirm.`,
+    };
+  }
+  return {
+    level: 'ready',
+    label: 'Ready to confirm',
+    summary: 'No open decisions remain. Review carefully before approving.',
+  };
+}
+
+export interface PreFlightHints {
+  vagueWords: string[];
+  dates: string[];
+  contradictions: string[];
+  hasInjection: boolean;
+}
+
+/**
+ * Instant 100% local pre-flight scan shown live while typing/pasting on #/new.
+ */
+export function getPreFlightHints(text: string): PreFlightHints {
+  const norm = normalizeForProof(text);
+  if (!norm.trim()) {
+    return { vagueWords: [], dates: [], contradictions: [], hasInjection: false };
+  }
+  const vagueFound = new Set<string>();
+  for (const [re] of VAGUE_PATTERNS) {
+    re.lastIndex = 0;
+    for (const m of norm.matchAll(re)) {
+      vagueFound.add(m[0].toLowerCase());
+    }
+  }
+  DATE_RE.lastIndex = 0;
+  const dates = [...new Set((norm.match(DATE_RE) || []).map((d) => d.trim()))];
+  const contradictions = [...findContradictionTopics(norm)];
+  const hasInjection = INSTRUCTION_LIKE_RE.test(norm);
+  return {
+    vagueWords: [...vagueFound].slice(0, 6),
+    dates: dates.slice(0, 4),
+    contradictions,
+    hasInjection,
+  };
+}
+
+const DROP_RE = /\b(drop|remove|skip|cancel|no longer need|don['’]?t need|do not need|cut|without|scrap)\b/i;
+const CHANGE_RE = /\b(change|switch|replace|move|push|pull|instead|update|earlier|later|extend|shorten|bump|now want|make it)\b/i;
+const NEW_SCOPE_RE = /\b(also|add|plus|extra|new|include|can we get|one more|bonus|btw|by the way|forgot to mention|would love|need)\b/i;
+
+/**
+ * Deterministic local fallback for the Scope-Creep Detector.
+ * Compares a follow-up client message against the original brief text & points.
+ * Every emitted change keeps a verbatim quote verified against `newMessageText`.
+ */
+export function detectScopeCreepWithRules(
+  baseText: string,
+  basePoints: Array<{ id: string; status: Point['status']; title: string }>,
+  newMessageText: string
+): ScopeChange[] {
+  const normBase = normalizeForProof(baseText);
+  const normBaseLow = normBase.toLowerCase();
+  const normNew = normalizeForProof(newMessageText);
+  const baseDates = new Set((normBase.match(DATE_RE) || []).map((d) => d.toLowerCase()));
+  DATE_RE.lastIndex = 0;
+
+  const lines = normNew
+    .split(/\n+|(?<=[.!?;])\s+/)
+    .map((s) => stripLinePrefix(s).text)
+    .filter((s) => s.length >= 6);
+
+  const candidates: ScopeChange[] = [];
+
+  for (const s of lines) {
+    if (/^(hi|hello|hey|thanks|thank you|cheers|regards|sounds good|ok|okay)\b.{0,24}$/i.test(s)) continue;
+    DATE_RE.lastIndex = 0;
+    const newDates = [...(s.match(DATE_RE) || [])];
+    DATE_RE.lastIndex = 0;
+    const unseenDate = newDates.find((d) => !baseDates.has(d.toLowerCase()));
+
+    if (DROP_RE.test(s)) {
+      const matchedPt = basePoints.find((p) => {
+        const keyWords = normKey(p.title).split(' ').filter((w) => w.length >= 4 && !STOPWORDS.has(w));
+        return keyWords.some((w) => s.toLowerCase().includes(w));
+      });
+      candidates.push({
+        id: makeId(),
+        kind: 'dropped',
+        title: matchedPt ? `Dropped: ${matchedPt.title}` : `Removed: ${s.slice(0, 72)}`,
+        quote: s,
+        beforeQuote: matchedPt && normBaseLow.includes(matchedPt.title.toLowerCase()) ? matchedPt.title : '',
+        risk: 3,
+        impact: 'Removes or contradicts previously stated scope',
+        question: `Confirm whether to drop this: ${s.slice(0, 120)}`,
+        verified: false,
+        addedToBrief: false,
+      });
+      continue;
+    }
+
+    if (unseenDate && baseDates.size > 0) {
+      const origDate = [...baseDates][0];
+      const origMatch = normBase.match(new RegExp(origDate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'))?.[0] ?? '';
+      candidates.push({
+        id: makeId(),
+        kind: 'changed',
+        title: `Deadline changed to ${unseenDate}`,
+        quote: s,
+        beforeQuote: origMatch,
+        risk: 3,
+        impact: 'Changes the agreed schedule',
+        question: `Confirm the new target date (${unseenDate}) and what changes to fit it`,
+        verified: false,
+        addedToBrief: false,
+      });
+      continue;
+    }
+
+    if (CHANGE_RE.test(s)) {
+      candidates.push({
+        id: makeId(),
+        kind: 'changed',
+        title: s.slice(0, 80),
+        quote: s,
+        beforeQuote: '',
+        risk: 2,
+        impact: 'May alter existing work or require rework',
+        question: `Does this replace the earlier requirement: ${s.slice(0, 120)}`,
+        verified: false,
+        addedToBrief: false,
+      });
+      continue;
+    }
+
+    if (NEW_SCOPE_RE.test(s) || !normBaseLow.includes(s.toLowerCase().slice(0, Math.min(24, s.length)))) {
+      const words = normKey(s).split(' ').filter((w) => w.length >= 4 && !STOPWORDS.has(w));
+      const overlap = words.length > 0 ? words.filter((w) => normBaseLow.includes(w)).length / words.length : 1;
+      if (overlap < 0.7 || NEW_SCOPE_RE.test(s)) {
+        candidates.push({
+          id: makeId(),
+          kind: 'new',
+          title: formatClauseTitle(s) || s.slice(0, 80),
+          quote: s,
+          beforeQuote: '',
+          risk: 2,
+          impact: 'Adds extra work beyond the original brief',
+          question: `Is this new item included in this version: ${s.slice(0, 120)}`,
+          verified: false,
+          addedToBrief: false,
+        });
+      }
+    }
+  }
+
+  return verifyScopeChanges(candidates, normNew, normBase);
 }

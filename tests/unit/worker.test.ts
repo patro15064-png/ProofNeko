@@ -126,10 +126,15 @@ describe('Worker API & security invariants', () => {
       makeEnv()
     );
     expect(res.status).toBe(200);
-    const data = (await res.json()) as { points: Array<{ title: string; status: string }>; engine: string };
+    const data = (await res.json()) as {
+      points: Array<{ title: string; status: string }>;
+      engine: string;
+      proofStats?: { verified: number; downgraded: number };
+    };
     expect(data.engine).toBe('ai');
     expect(data.points.find((p) => p.title === 'Contact page')?.status).toBe('confirmed');
     expect(data.points.find((p) => p.title === 'Hallucinated payment')?.status).toBe('unclear');
+    expect(data.proofStats).toEqual({ verified: 1, downgraded: 1 });
   });
 
   it('returns ai_unavailable when Groq fails so client falls back to rules', async () => {
@@ -384,5 +389,131 @@ describe('Worker API & security invariants', () => {
       makeEnv({ GROQ_API_KEY: undefined, AI: aiMock })
     );
     expect(badImg.status).toBe(400);
+  });
+
+  it('POST /api/diff detects scope creep via mocked Workers AI and drops hallucinated quotes', async () => {
+    const aiMock = {
+      run: vi.fn(async () => ({
+        response: JSON.stringify({
+          changes: [
+            {
+              kind: 'new',
+              title: 'Dark mode theme',
+              quote: 'add dark mode',
+              beforeQuote: '',
+              risk: 2,
+              impact: 'Adds extra styling work',
+              question: 'Should dark mode be in v1?',
+            },
+            {
+              kind: 'dropped',
+              title: 'Skip blog',
+              quote: 'skip the blog',
+              beforeQuote: 'blog',
+              risk: 3,
+              impact: 'Drops stated feature',
+              question: 'Remove blog from scope?',
+            },
+            {
+              kind: 'new',
+              title: 'Hallucinated crypto',
+              quote: 'accept Bitcoin payments',
+              beforeQuote: '',
+              risk: 3,
+              impact: 'Fake scope',
+              question: 'Confirm?',
+            },
+          ],
+        }),
+      })),
+    } as unknown as Ai;
+
+    const res = await worker.fetch(
+      makePost('/api/diff', {
+        baseText: 'Build a portfolio website with a blog and contact page by 2027-02-01.',
+        points: [{ id: 'p1', status: 'confirmed', title: 'Blog' }],
+        newText: 'Also add dark mode and skip the blog for v1.',
+        turnstileToken: '',
+      }),
+      makeEnv({ GROQ_API_KEY: undefined, AI: aiMock })
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      engine: string;
+      changes: Array<{ kind: string; title: string; quote: string; beforeQuote: string; verified: boolean }>;
+    };
+    expect(data.engine).toBe('ai');
+    expect(data.changes).toHaveLength(2);
+    expect(data.changes.every((c) => c.verified)).toBe(true);
+    expect(data.changes.find((c) => c.title === 'Dark mode theme')?.quote).toBe('add dark mode');
+    expect(data.changes.find((c) => c.title === 'Skip blog')?.beforeQuote).toBe('blog');
+    expect(data.changes.some((c) => c.title === 'Hallucinated crypto')).toBe(false);
+  });
+
+  it('POST /api/diff handles markdown-fenced JSON from AI cleanly', async () => {
+    const aiMock = {
+      run: vi.fn(async () => ({
+        response:
+          '```json\n{"changes":[{"kind":"new","title":"Export CSV","quote":"add CSV export","beforeQuote":"","risk":2,"impact":"Extra feature","question":"Include CSV export?"}]}\n```',
+      })),
+    } as unknown as Ai;
+
+    const res = await worker.fetch(
+      makePost('/api/diff', {
+        baseText: 'Build a dashboard website.',
+        points: [],
+        newText: 'Please add CSV export.',
+        turnstileToken: '',
+      }),
+      makeEnv({ GROQ_API_KEY: undefined, AI: aiMock })
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { changes: Array<{ title: string }> };
+    expect(data.changes).toHaveLength(1);
+    expect(data.changes[0].title).toBe('Export CSV');
+  });
+
+  it('POST /api/diff rejects invalid payloads with 400', async () => {
+    const res = await worker.fetch(
+      makePost('/api/diff', { baseText: 'hi', points: [], newText: 'x' }),
+      makeEnv()
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /api/diff supplies safe defaults when AI returns empty impact/question', async () => {
+    const aiMock = {
+      run: vi.fn(async () => ({
+        response: JSON.stringify({
+          changes: [
+            {
+              kind: 'dropped',
+              title: 'Skip the blog',
+              quote: 'skip the blog',
+              beforeQuote: 'blog',
+              risk: 3,
+              impact: '',
+              question: '',
+            },
+          ],
+        }),
+      })),
+    } as unknown as Ai;
+
+    const res = await worker.fetch(
+      makePost('/api/diff', {
+        baseText: 'Build a portfolio website with a blog.',
+        points: [],
+        newText: 'Please skip the blog for v1.',
+        turnstileToken: '',
+      }),
+      makeEnv({ GROQ_API_KEY: undefined, AI: aiMock })
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { changes: Array<{ impact: string; question: string; verified: boolean }> };
+    expect(data.changes).toHaveLength(1);
+    expect(data.changes[0].verified).toBe(true);
+    expect(data.changes[0].impact.length).toBeGreaterThan(0);
+    expect(data.changes[0].question.length).toBeGreaterThan(0);
   });
 });

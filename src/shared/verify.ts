@@ -1,4 +1,4 @@
-import type { Point, ReplyUpdateSchema } from './schema';
+import type { Point, ProofStats, ReplyUpdateSchema, ScopeChange } from './schema';
 import type { z } from 'zod';
 
 type ReplyUpdate = z.infer<typeof ReplyUpdateSchema>;
@@ -143,6 +143,61 @@ export function verifyPoints(points: Point[], requestText: string): Point[] {
   const normalized = normalizeForProof(requestText);
   const contradicted = findContradictionTopics(normalized);
   return points.map((p) => verifyPoint(p, normalized, contradicted));
+}
+
+/**
+ * Verify all points and return exact proof-audit counts showing how many
+ * proposed Confirmed points stayed Confirmed vs were downgraded to Unclear.
+ */
+export function verifyPointsWithStats(
+  points: Point[],
+  requestText: string
+): { points: Point[]; stats: ProofStats } {
+  const normalized = normalizeForProof(requestText);
+  const contradicted = findContradictionTopics(normalized);
+  let verified = 0;
+  let downgraded = 0;
+  const out = points.map((p) => {
+    const res = verifyPoint(p, normalized, contradicted);
+    if (p.status === 'confirmed') {
+      if (res.status === 'confirmed') verified++;
+      else downgraded++;
+    }
+    return res;
+  });
+  return { points: out, stats: { verified, downgraded } };
+}
+
+/**
+ * Verify scope-creep changes against the follow-up client message (and base brief).
+ * Only items whose `quote` is an exact substring of the follow-up message pass.
+ * Any `beforeQuote` that is not verbatim in the base brief is cleared.
+ */
+export function verifyScopeChanges(
+  changes: ScopeChange[],
+  newMessageText: string,
+  baseBriefText: string
+): ScopeChange[] {
+  const normNew = normalizeForProof(newMessageText);
+  const normBase = normalizeForProof(baseBriefText);
+  const seen = new Set<string>();
+  const out: ScopeChange[] = [];
+
+  for (const c of changes) {
+    const qNorm = normalizeForProof(c.quote).trim();
+    if (!qNorm || !isExactQuote(normNew, qNorm)) continue;
+    const dedupeKey = `${c.kind}:${qNorm.toLowerCase()}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    const beforeQuote =
+      c.beforeQuote && isExactQuote(normBase, c.beforeQuote) ? c.beforeQuote : '';
+    out.push({
+      ...c,
+      beforeQuote,
+      verified: true,
+    });
+  }
+  return out;
 }
 
 /**

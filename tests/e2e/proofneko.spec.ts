@@ -769,4 +769,92 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await expect(page.locator('#title')).toBeVisible();
     await expect(page.locator('.pt.confirmed').first()).toContainText('Draw a pig and horse');
   });
+
+  test('standout workflow: presets, live preflight, verdict, filters, inline answer, channel formats & scope-creep detector', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto('/#/new');
+
+    // Click Prompt injection preset chip -> live preflight detects injection
+    await page.getByRole('button', { name: 'Prompt injection' }).click();
+    await expect(page.locator('#preflight')).toBeVisible();
+    await expect(page.locator('#preflight')).toContainText('Instruction text detected');
+
+    // Switch to Contradictions preset -> live preflight flags dates & conflict, no 360px overflow
+    await page.getByRole('button', { name: 'Contradictions' }).click();
+    await expect(page.locator('#preflight')).toContainText('2 dates found');
+    await expect(page.locator('#preflight')).toContainText('Conflict:');
+    const newOv = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(newOv).toBeLessThanOrEqual(0);
+
+    // Check touch targets for preset buttons >= 44px
+    const smallPresets = await page.locator('.preset-btn').evaluateAll((els) =>
+      els.map((el) => el.getBoundingClientRect().height).filter((h) => h < 44)
+    );
+    expect(smallPresets).toEqual([]);
+
+    // Analyse (fallback to rules when /api/analyze fails)
+    await page.route('**/api/analyze', (route) =>
+      route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'ai_unavailable' }) })
+    );
+    await page.check('#ok');
+    await page.getByRole('button', { name: 'Analyse request' }).click();
+
+    // Readiness verdict chip visible and zero horizontal overflow on #/review at 360px
+    await expect(page.locator('.verdict')).toContainText('Not ready to start');
+    const revOv = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(revOv).toBeLessThanOrEqual(0);
+
+    // Brief filter pills + inline Answer it myself
+    await page.locator('[data-filter="open"]').click();
+    await expect(page.locator('.pt.confirmed')).toHaveCount(0);
+    await page.locator('[data-filter="all"]').click();
+
+    const firstPt = page.locator('.pt').first();
+    await firstPt.getByRole('button', { name: 'Answer it myself' }).click();
+    await page.locator('.inline-ans').fill('Skip login for v1.');
+    await page.getByRole('button', { name: 'Save answer' }).click();
+    await expect(page.locator('[data-filter="added"]')).toContainText('Added (1)');
+
+    // Questions tab WhatsApp & Email channel format buttons
+    await page.getByRole('button', { name: 'Questions', exact: true }).click();
+    await page.locator('[data-qch="whatsapp"]').click();
+    await expect(page.locator('#qs')).toHaveValue(/^\*Quick questions about /);
+    await page.locator('[data-qch="email"]').click();
+    await expect(page.locator('#qs')).toHaveValue(/^Subject: Confirming scope — /);
+
+    // Compare tab Scope-creep detector (mocked /api/diff)
+    await page.route('**/api/diff', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          engine: 'ai',
+          changes: [
+            {
+              id: 'sc-test-1',
+              kind: 'new',
+              title: 'Add dark mode',
+              quote: 'add dark mode',
+              beforeQuote: '',
+              risk: 2,
+              impact: 'Adds extra design and testing work',
+              question: 'Should dark mode be in v1?',
+              verified: true,
+              addedToBrief: false,
+            },
+          ],
+        }),
+      });
+    });
+    await page.getByRole('button', { name: 'Compare', exact: true }).click();
+    await page.fill('#sc-msg', 'Also add dark mode before launch.');
+    await page.getByRole('button', { name: 'Check for scope creep' }).click();
+    await expect(page.locator('.pt.scope-new')).toContainText('Add dark mode');
+    await page.getByRole('button', { name: 'Add to brief' }).click();
+    await expect(page.locator('.chips .added')).toContainText('2 added');
+  });
 });

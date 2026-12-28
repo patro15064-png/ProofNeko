@@ -83,6 +83,29 @@ export const ClientPayloadSchema = z.object({
 });
 export type ClientPayload = z.infer<typeof ClientPayloadSchema>;
 
+export const ScopeChangeKindSchema = z.enum(['new', 'changed', 'dropped']);
+export type ScopeChangeKind = z.infer<typeof ScopeChangeKindSchema>;
+
+export const ScopeChangeSchema = z.object({
+  id: z.string().min(1).max(120),
+  kind: ScopeChangeKindSchema,
+  title: z.string().min(1).max(300),
+  quote: z.string().min(1).max(1000),
+  beforeQuote: z.string().max(1000).default(''),
+  risk: RiskSchema,
+  impact: z.string().max(300),
+  question: z.string().max(400),
+  verified: z.boolean().default(false),
+  addedToBrief: z.boolean().default(false),
+});
+export type ScopeChange = z.infer<typeof ScopeChangeSchema>;
+
+export const ProofStatsSchema = z.object({
+  verified: z.number().int().min(0).max(500).default(0),
+  downgraded: z.number().int().min(0).max(500).default(0),
+});
+export type ProofStats = z.infer<typeof ProofStatsSchema>;
+
 export const CaseRecordSchema = z.object({
   version: z.literal(1).default(1),
   engine: EngineSchema.default('rules'),
@@ -96,6 +119,8 @@ export const CaseRecordSchema = z.object({
   approved: z.string().max(120).default(''),
   before: z.array(PointSchema).max(120).nullable().default(null),
   reply: ReplyPayloadSchema.nullable().default(null),
+  proofStats: ProofStatsSchema.optional(),
+  scopeChanges: z.array(ScopeChangeSchema).max(60).optional(),
 });
 export type CaseRecord = z.infer<typeof CaseRecordSchema>;
 
@@ -131,6 +156,47 @@ export const AiAnalyzeOutputSchema = z.object({
 export const AnalyzeResponseSchema = z.union([
   z.object({
     points: z.array(PointSchema).max(80),
+    engine: EngineSchema.optional(),
+    proofStats: ProofStatsSchema.optional(),
+    provider: z.enum(['groq', 'workers-ai']).optional(),
+  }),
+  z.object({
+    error: ApiErrorCodeSchema,
+  }),
+]);
+
+export const DiffRequestSchema = z.object({
+  baseText: z.string().max(MAX_TEXT_LENGTH),
+  points: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(120),
+        status: PointStatusSchema,
+        title: z.string().max(300),
+      })
+    )
+    .max(80),
+  newText: z.string().min(5).max(MAX_TEXT_LENGTH),
+  turnstileToken: z.string().max(4096).default(''),
+});
+
+export const AiDiffItemSchema = z.object({
+  kind: ScopeChangeKindSchema,
+  title: z.string().min(1).max(300),
+  quote: z.string().min(1).max(1000),
+  beforeQuote: z.string().max(1000).default(''),
+  risk: RiskSchema,
+  impact: z.string().max(300).default(''),
+  question: z.string().max(400).default(''),
+});
+
+export const AiDiffOutputSchema = z.object({
+  changes: z.array(AiDiffItemSchema).max(40),
+});
+
+export const DiffResponseSchema = z.union([
+  z.object({
+    changes: z.array(ScopeChangeSchema).max(40),
     engine: EngineSchema.optional(),
   }),
   z.object({

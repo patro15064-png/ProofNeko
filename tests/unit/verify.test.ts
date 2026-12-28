@@ -3,7 +3,9 @@ import {
   normalizeForProof,
   verifyPoint,
   verifyPoints,
+  verifyPointsWithStats,
   verifyReplyUpdates,
+  verifyScopeChanges,
 } from '../../src/shared/verify';
 import type { Point } from '../../src/shared/schema';
 
@@ -122,5 +124,73 @@ describe('verify.ts — No proof, no Confirmed', () => {
     expect(updates).toHaveLength(2);
     expect(updates[0].verified).toBe(true);
     expect(updates[1].verified).toBe(false);
+  });
+
+  it('verifyPointsWithStats counts verified vs downgraded proposed Confirmed points', () => {
+    const req = 'Please build a website and include a contact page.';
+    const { points, stats } = verifyPointsWithStats(
+      [
+        basePoint({ id: 'p1', status: 'confirmed', quotes: ['include a contact page'] }),
+        basePoint({ id: 'p2', status: 'confirmed', quotes: ['invented Stripe billing'] }),
+        basePoint({ id: 'p3', status: 'confirmed', quotes: [] }),
+        basePoint({ id: 'p4', status: 'missing', quotes: [] }),
+      ],
+      req
+    );
+    expect(stats).toEqual({ verified: 1, downgraded: 2 });
+    expect(points.map((p) => p.status)).toEqual(['confirmed', 'unclear', 'unclear', 'missing']);
+  });
+
+  it('verifyScopeChanges keeps exact follow-up quotes, drops hallucinated ones, and clears unverified beforeQuote', () => {
+    const base = 'Launch a portfolio site by 2027-02-01 with a contact page.';
+    const followUp = 'Also add dark mode and push launch to 2027-03-10.';
+    const out = verifyScopeChanges(
+      [
+        {
+          id: 'sc1',
+          kind: 'new',
+          title: 'Add dark mode',
+          quote: 'add dark mode',
+          beforeQuote: 'hallucinated earlier text',
+          risk: 2,
+          impact: 'Extra work',
+          question: 'Include dark mode?',
+          verified: false,
+          addedToBrief: false,
+        },
+        {
+          id: 'sc2',
+          kind: 'changed',
+          title: 'Launch date moved',
+          quote: 'push launch to 2027-03-10',
+          beforeQuote: '2027-02-01',
+          risk: 3,
+          impact: 'Schedule shift',
+          question: 'Confirm new date?',
+          verified: false,
+          addedToBrief: false,
+        },
+        {
+          id: 'sc3',
+          kind: 'new',
+          title: 'Invented mobile app',
+          quote: 'build native iOS app',
+          beforeQuote: '',
+          risk: 3,
+          impact: 'Huge scope',
+          question: 'Confirm?',
+          verified: false,
+          addedToBrief: false,
+        },
+      ],
+      followUp,
+      base
+    );
+    expect(out).toHaveLength(2);
+    expect(out[0].quote).toBe('add dark mode');
+    expect(out[0].beforeQuote).toBe('');
+    expect(out[0].verified).toBe(true);
+    expect(out[1].quote).toBe('push launch to 2027-03-10');
+    expect(out[1].beforeQuote).toBe('2027-02-01');
   });
 });

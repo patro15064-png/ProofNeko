@@ -8,7 +8,7 @@ import {
   analyzeWithRules,
   checkRequestProblem,
   makePoint,
-  mergeAndVerifyPoints,
+  mergeAndVerifyPointsWithStats,
   resolveType,
 } from '../shared/rules';
 import {
@@ -32,7 +32,7 @@ const TOTAL_GROQ_BUDGET_MS = 17_000;
 const PER_ATTEMPT_MAX_MS = 9_500;
 const MAX_COMPLETION_TOKENS = 3200;
 
-function extractJsonText(raw: string): string {
+export function extractJsonText(raw: string): string {
   const trimmed = raw.trim();
   const fence = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   if (fence) return fence[1].trim();
@@ -136,8 +136,13 @@ async function callWorkersAiJson(
         JSON.parse(candidate);
         return { ok: true, content: candidate };
       }
-    } catch {
-      // Try next mode
+      logEvent('workers_ai_empty', { mode: responseFormat.type, hasResponse: Boolean(out?.response) });
+    } catch (err) {
+      logEvent('workers_ai_mode_err', {
+        mode: responseFormat.type,
+        errName: err instanceof Error ? err.name : 'unknown',
+        errMsg: err instanceof Error ? err.message.slice(0, 180) : String(err).slice(0, 180),
+      });
     }
   }
   return { ok: false };
@@ -244,10 +249,16 @@ export async function handleAnalyze(request: Request, env: Env): Promise<Respons
       p.why
     )
   );
-  const merged = mergeAndVerifyPoints(aiPoints, rulePoints, maskedText);
+  const { points: merged, stats } = mergeAndVerifyPointsWithStats(aiPoints, rulePoints, maskedText);
 
-  logEvent('analyze_ok', { engine: 'ai', provider: aiRes.provider, points: merged.length });
-  return jsonResponse({ points: merged, engine: 'ai', provider: aiRes.provider }, 200);
+  logEvent('analyze_ok', {
+    engine: 'ai',
+    provider: aiRes.provider,
+    points: merged.length,
+    verified: stats.verified,
+    downgraded: stats.downgraded,
+  });
+  return jsonResponse({ points: merged, engine: 'ai', provider: aiRes.provider, proofStats: stats }, 200);
 }
 
 export { callGroqJson };
