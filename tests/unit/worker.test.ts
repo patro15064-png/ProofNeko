@@ -1,0 +1,198 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import worker from '../../src/worker/index';
+import type { Env } from '../../src/worker/security';
+
+function makeEnv(overrides: Partial<Env> = {}): Env {
+  return {
+    ASSETS: {
+      fetch: async () => new Response('<h1>asset</h1>', { headers: { 'Content-Type': 'text/html' } }),
+    } as unknown as Fetcher,
+    RATE_LIMITER: {
+      limit: async () => ({ success: true }),
+    } as unknown as RateLimit,
+    GROQ_API_KEY: 'test-groq-key-placeholder',
+    ALLOW_DEV_NO_TURNSTILE: 'true',
+    ...overrides,
+  };
+}
+
+function makePost(path: string, body: unknown, origin = 'https://proofneko.example'): Request {
+  return new Request(`https://proofneko.example${path}`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': '203.0.113.10',
+    },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('Worker API & security invariants', () => {
+  it('returns ok and security headers on GET /api/health', async () => {
+    const res = await worker.fetch(new Request('https://proofneko.example/api/health'), makeEnv());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, turnstileSiteKey: '' });
+    expect(res.headers.get('Content-Security-Policy')).not.toContain("'unsafe-eval'");
+    expect(res.headers.get('Content-Security-Policy')).toContain("script-src 'self' https://challenges.cloudflare.com");
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(res.headers.get('Permissions-Policy')).toBe('microphone=(self), camera=(), geolocation=()');
+  });
+
+  it('rejects cross-origin POSTs and non-JSON content types', async () => {
+    const badOrigin = await worker.fetch(
+      makePost('/api/analyze', { text: 'Build a website with a contact page.', type: 'Website' }, 'https://evil.example'),
+      makeEnv()
+    );
+    expect(badOrigin.status).toBe(403);
+    expect(badOrigin.headers.get('Access-Control-Allow-Origin')).toBeNull();
+
+    const badType = new Request('https://proofneko.example/api/analyze', {
+      method: 'POST',
+      headers: { Origin: 'https://proofneko.example', 'Content-Type': 'text/plain' },
+      body: 'hi',
+    });
+    expect((await worker.fetch(badType, makeEnv())).status).toBe(415);
+  });
+
+  it('rejects bodies larger than 32 KB with too_long', async () => {
+    const oversized = JSON.stringify({ text: 'Build a website ' + 'a'.repeat(33 * 1024), type: 'Website' });
+    const res = await worker.fetch(makePost('/api/analyze', oversized), makeEnv());
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: 'too_long' });
+  });
+
+  it('enforces rate limiter binding', async () => {
+    const env = makeEnv({ RATE_LIMITER: { limit: async () => ({ success: false }) } as unknown as RateLimit });
+    const res = await worker.fetch(
+      makePost('/api/analyze', { text: 'Build a website with a contact page.', type: 'Website' }),
+      env
+    );
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: 'rate_limited' });
+  });
+
+  it('validates Groq output and downgrades hallucinated quotes via verifyPoints', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    points: [
+                      {
+                        status: 'confirmed',
+                        title: 'Contact page',
+                        quotes: ['contact page'],
+                        risk: 1,
+                        impact: 'Stated',
+                        question: 'Confirm contact page?',
+                        why: 'Quoted',
+                      },
+                      {
+                        status: 'confirmed',
+                        title: 'Hallucinated payment',
+                        quotes: ['include Stripe billing'],
+                        risk: 1,
+                        impact: 'Stated',
+                        question: 'Confirm?',
+                        why: 'AI guessed',
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+    );
+
+    const res = await worker.fetch(
+      makePost('/api/analyze', {
+        text: 'Please build a website with a contact page.',
+        type: 'Website',
+        turnstileToken: '',
+      }),
+      makeEnv()
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { points: Array<{ title: string; status: string }>; engine: string };
+    expect(data.engine).toBe('ai');
+    expect(data.points.find((p) => p.title === 'Contact page')?.status).toBe('confirmed');
+    expect(data.points.find((p) => p.title === 'Hallucinated payment')?.status).toBe('unclear');
+  });
+
+  it('returns ai_unavailable when Groq fails so client falls back to rules', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('down', { status: 500 })));
+    const res = await worker.fetch(
+      makePost('/api/analyze', { text: 'Please build a website with a contact page.', type: 'Website' }),
+      makeEnv()
+    );
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: 'ai_unavailable' });
+  });
+
+  it('filters out reply updates with unverified quotes', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    updates: [
+                      { id: 'p1', answer: '2027-01-15', quote: 'launch on 2027-01-15' },
+                      { id: 'p2', answer: 'Invented', quote: 'not in the reply at all' },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+    );
+
+    const res = await worker.fetch(
+      makePost('/api/reply', {
+        text: 'We want to launch on 2027-01-15 please.',
+        points: [
+          { id: 'p1', title: 'Deadline', question: 'What date?' },
+          { id: 'p2', title: 'Content', question: 'Who writes copy?' },
+        ],
+        turnstileToken: '',
+      }),
+      makeEnv()
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { updates: Array<{ id: string }> };
+    expect(data.updates).toHaveLength(1);
+    expect(data.updates[0].id).toBe('p1');
+  });
+
+  it('requires valid Turnstile when TURNSTILE_SECRET is configured', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ success: false }), { status: 200 }))
+    );
+    const env = makeEnv({ TURNSTILE_SECRET: 'dummy-turnstile-secret', ALLOW_DEV_NO_TURNSTILE: undefined });
+    const res = await worker.fetch(
+      makePost('/api/analyze', { text: 'Please build a website with a contact page.', type: 'Website', turnstileToken: 'bad' }),
+      env
+    );
+    expect(res.status).toBe(403);
+  });
+});

@@ -24,3 +24,38 @@ Every file and script was inspected before copying. Risky pattern scan found onl
 - `docs/HACKATHON_RULES.md`: not present.
 - `docs/PHOTO_LICENSE.txt`: not present.
 - `ProofNeko-Frontend-Social-Icons.html`: present at repo root, copied unchanged to `design/source.html`.
+
+## Phases 1–4 (2026-12-28)
+
+### Exact dependency versions (>= 14 days before 2026-12-28)
+Verified against `https://registry.npmjs.org/<pkg>` publish timestamps on or before `2026-12-14`:
+- `vite`: `8.4.2` (2026-12-08)
+- `typescript`: `7.0.2` (2026-07-08)
+- `zod`: `4.6.7` (2026-10-12)
+- `vitest`: `5.1.2` (2026-11-25)
+- `@playwright/test`: `1.66.0` (2026-12-10)
+- `pdfjs-dist`: `6.5.438` (2026-11-01)
+- `mammoth`: `1.13.1` (2026-12-05)
+- `wrangler`: `4.173.1` (2026-12-10)
+- `@cloudflare/workers-types`: `5.20261210.1` (2026-12-11)
+
+### PDF.js v6 security configuration
+- `pdfjs-dist` `6.5.438` removed `isEvalSupported` from `DocumentInitParameters` and contains zero `new Function(` calls in `build/pdf.mjs`. We pass `enableXfa: false` and `useSystemFonts: false` and lazy-load both `pdfjs-dist` and its bundled worker (`pdfjs-dist/build/pdf.worker.min.mjs?url`) with no CDN.
+
+### Generated night-city background image
+- `public/images/night-city.png` (640×360 RGB PNG, 144,648 bytes) is generated deterministically in Node.js (blurred dark city silhouettes, warm amber/cool blue/red bokeh orbs, wet street reflections, vignette) to replace the unknown-licence JPEG in `design/source.html`.
+
+### Groq model and free-tier verification
+- Source: Groq docs (`console.groq.com` Structured Outputs & Rate Limits; `groq.com` Data Controls / Privacy).
+- Selected model: `openai/gpt-oss-20b` — supports `response_format.type = "json_schema"` with `strict: true`.
+- Groq Free tier requires no credit card, caps requests with 429 rate limits rather than billing, never trains on API inputs/outputs, and provides a Zero Data Retention toggle in console Data Controls (Suraj action when entering `GROQ_API_KEY`).
+
+### Cloudflare Workers Free plan & rate limiting binding
+- Source: Cloudflare docs (`developers.cloudflare.com/workers/platform/limits/` & Rate Limiting binding docs).
+- Workers Free plan: 100,000 requests/day hard limit, no credit card required; static assets are unmetered when served by Assets (`run_worker_first: ["/api/*"]`).
+- Native `ratelimits` binding (`RATE_LIMITER`, `namespace_id: "1001"`, `limit: 20`, `period: 60`) works on Workers Free plan with Wrangler >= 4.36.0 (`4.173.1` installed).
+- Security headers are applied BOTH via `public/_headers` (for static assets) AND `withSecurityHeaders()` / `jsonResponse()` in `src/worker/security.ts` (for `/api/*` and any Worker-served responses).
+
+### Touch targets & Pause button placement
+- Bug 3 fix extended through `max-width: 1260px` after visual screenshot inspection showed the fixed `#pause` button touched the bottom-left edge of the review card at `768px` tablet width.
+

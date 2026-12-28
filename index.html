@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="turnstile-sitekey" content="">
+  <title>ProofNeko: No proof, no “Confirmed”.</title>
+  <link rel="icon" type="image/svg+xml" href="/images/favicon.svg">
+</head>
+<body>
+  <div id="bar"></div>
+  <div id="bg-stage"><img src="/images/night-city.png" alt=""></div>
+  <canvas id="leaves-canvas" aria-hidden="true"></canvas>
+
+  <div class="page">
+    <nav>
+      <div class="w">
+        <a class="brand" href="#top" aria-label="ProofNeko home">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 5 18 13q5-2 10 0L39 5l2 17q1 4 1 6c0 10-8.5 16-19 16S4 38 4 28q0-2 1-6Z" fill="#F97316"/><path d="M10 11l6 5-6 3ZM36 11l-6 5 6 3Z" fill="#0F1117" opacity=".35"/><ellipse cx="15" cy="27" rx="2.4" ry="3.6" fill="#0F1117"/><circle cx="30" cy="27" r="8.5" fill="#0F1117" stroke="#E5E7EB" stroke-width="3"/><ellipse cx="30" cy="27" rx="3" ry="4.6" fill="#FBBF24"/><path d="m36 33 8 9" stroke="#E5E7EB" stroke-width="4.5" stroke-linecap="round"/><path d="m18 35 3 2.5 3-2.5" fill="none" stroke="#0F1117" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          ProofNeko
+        </a>
+        <a class="mid-link" href="#cases">Case files</a>
+        <a class="mid-link" href="#how">How it works</a>
+        <a class="btn go" href="#/new">Start a case</a>
+      </div>
+    </nav>
+
+    <main class="w" id="top">
+      <section class="hero">
+        <div>
+          <h1 class="type">No proof, no “Confirmed”.</h1>
+          <p style="margin-top:20px">Paste a client’s message. See what they said, what’s vague and what’s missing.</p>
+          <div class="row">
+            <a class="btn go" href="#/new">Start a case</a>
+            <a class="btn" href="#/sample">Open a sample case</a>
+          </div>
+        </div>
+        <div class="sheet">
+          <p class="slip">Client message, sample case</p>
+          <p class="q type">“Build a modern website quickly.”</p>
+          <div class="tabs" role="group" aria-label="Evidence status">
+            <button type="button" aria-pressed="true" data-t="✓ Confirmed: “Build a website” appears in the message.">Confirmed</button>
+            <button type="button" aria-pressed="false" data-t="? Unclear: “quickly” gives no date.">Unclear</button>
+            <button type="button" aria-pressed="false" data-t="✕ Missing: nobody says who writes the content.">Missing</button>
+          </div>
+          <p id="panel" aria-live="polite">✓ Confirmed: “Build a website” appears in the message.</p>
+          <span class="stamp" aria-hidden="true">No proof yet</span>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="type">How a vague message becomes rework</h2>
+        <ol class="trail">
+          <li><h3>Vague request</h3><p>“Make it modern.”</p></li>
+          <li><h3>Guessing</h3><p>Assumptions fill the gaps.</p></li>
+          <li><h3>Mismatch</h3><p>The client pictured something else.</p></li>
+          <li><h3>Rework</h3><p>You build it again.</p></li>
+        </ol>
+      </section>
+
+      <section>
+        <h2 class="type">Follow the red string</h2>
+        <div class="board" id="board">
+          <svg id="strings" aria-hidden="true"></svg>
+          <p class="msg">“<button type="button" data-k="a">Build a website</button> that looks <button type="button" data-k="b">modern</button>, and do it <button type="button" data-k="c">quickly</button>.”</p>
+          <div class="pins">
+            <article class="pin" data-k="a"><b class="g">✓ Confirmed</b>A website is requested.</article>
+            <article class="pin" data-k="b"><b class="y">? Unclear</b>Ask for an example of “modern”.</article>
+            <article class="pin" data-k="c"><b class="y">? Unclear</b>Ask for a date.</article>
+            <article class="pin" data-k="d"><b class="r">✕ Missing</b>Who writes the content?</article>
+          </div>
+        </div>
+      </section>
+
+      <section id="cases">
+        <h2 class="type">Three case files</h2>
+        <div class="files">
+          <article class="file ok"><span class="tab">✓ Confirmed</span><div><p class="big">“website”</p><p>The words are in the message.</p></div></article>
+          <article class="file un"><span class="tab">? Unclear</span><div><p class="big">“quickly”</p><p>No date is given.</p></div></article>
+          <article class="file mi"><span class="tab">✕ Missing</span><div><p class="big">Content owner</p><p>Nobody says who writes the content.</p></div></article>
+        </div>
+      </section>
+
+      <section class="mid" id="scan">
+        <h2 class="type">Interrogate a message</h2>
+        <div class="card">
+          <label for="in">Paste or edit a client message</label>
+          <textarea id="in" rows="3" maxlength="600">I need a simple, modern website soon. Make it pop!</textarea>
+          <button class="btn go" id="run" type="button">Scan message</button>
+          <p id="out" aria-live="polite"></p>
+          <ul id="ask"></ul>
+          <small>This preview stays local in your browser and checks a short word list. It is not the app’s AI analysis.</small>
+        </div>
+      </section>
+
+      <section class="rule">
+        <p>AI proposes.<br>Code checks the quote.<br><b>You decide.</b></p>
+        <small>A matching quote proves the words exist, not that they were understood correctly.</small>
+      </section>
+
+      <section id="how" class="mid">
+        <h2 class="type">How it works</h2>
+        <ol class="ledger">
+          <li><h3>Add</h3><p>Paste the client’s message.</p></li>
+          <li><h3>Analyse</h3><p>Flag vague words, dates and gaps.</p></li>
+          <li><h3>Verify</h3><p>Code checks each quote.</p></li>
+          <li><h3>Review</h3><p>You decide what stands.</p></li>
+          <li><h3>Ask</h3><p>Send the open questions.</p></li>
+        </ol>
+      </section>
+
+      <section>
+        <h2 class="type">Who it’s for</h2>
+        <div class="grid">
+          <div class="card"><h3>Student freelancers</h3><p>Check a request before you say yes.</p></div>
+          <div class="card"><h3>Professional freelancers</h3><p>Settle open points before you quote.</p></div>
+          <div class="card"><h3>Small agencies</h3><p>Hand your team a clear brief.</p></div>
+        </div>
+      </section>
+
+      <section class="mid">
+        <h2 class="type">Questions</h2>
+        <details class="card" name="f">
+          <summary>Who decides what is confirmed?</summary>
+          AI proposes, code checks the quote, and you decide.
+        </details>
+        <details class="card" name="f">
+          <summary>Where are my cases kept?</summary>
+          In your browser. When you run analysis or paste a client reply, the masked text is sent through our server to Groq for AI analysis, so remove confidential details first. If AI is unavailable, analysis falls back to local rules in your browser.
+        </details>
+      </section>
+
+      <section class="center">
+        <h2 class="type">Open your first case</h2>
+        <a class="btn go" href="#/new">Start a case</a>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="w">
+        <div class="footer-links">
+          <span>Team New Horizon</span>
+          <a href="#/cases">My cases</a>
+          <a href="#/sample">Sample case</a>
+          <a href="#/privacy">Privacy</a>
+          <a href="#/terms">Terms</a>
+        </div>
+        <div class="footer-credit">
+          <a class="footer-mark" href="#top" aria-label="ProofNeko home">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 5 18 13q5-2 10 0L39 5l2 17q1 4 1 6c0 10-8.5 16-19 16S4 38 4 28q0-2 1-6Z" fill="#F97316"/><path d="M10 11l6 5-6 3ZM36 11l-6 5 6 3Z" fill="#0F1117" opacity=".35"/><ellipse cx="15" cy="27" rx="2.4" ry="3.6" fill="#0F1117"/><circle cx="30" cy="27" r="8.5" fill="#0F1117" stroke="#E5E7EB" stroke-width="3"/><ellipse cx="30" cy="27" rx="3" ry="4.6" fill="#FBBF24"/><path d="m36 33 8 9" stroke="#E5E7EB" stroke-width="4.5" stroke-linecap="round"/><path d="m18 35 3 2.5 3-2.5" fill="none" stroke="#0F1117" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+          <span class="footer-byline">Made by <strong>Suraj Patro</strong></span>
+          <a class="footer-social linkedin-icon" href="https://www.linkedin.com/in/suraj-patro-36188924b/" target="_blank" rel="noopener noreferrer" aria-label="Visit Suraj Patro on LinkedIn" title="LinkedIn">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.35V9h3.414v1.561h.049c.476-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 1 1 0-4.124 2.062 2.062 0 0 1 0 4.124zM7.119 20.452H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0z"/></svg>
+          </a>
+          <a class="footer-social github-icon" href="https://github.com/patro15064-png" target="_blank" rel="noopener noreferrer" aria-label="Visit Suraj Patro on GitHub" title="GitHub">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.1c-3.14.68-3.8-1.33-3.8-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.73 1.16 1.73 1.16 1 .1.77 2.02 3.03 1.44.1-.72.4-1.2.72-1.48-2.5-.28-5.13-1.25-5.13-5.57 0-1.23.44-2.23 1.16-3.02-.12-.28-.5-1.43.11-2.98 0 0 .95-.3 3.1 1.15a10.8 10.8 0 0 1 5.64 0c2.15-1.45 3.1-1.15 3.1-1.15.62 1.55.23 2.7.12 2.98.72.79 1.15 1.79 1.15 3.02 0 4.33-2.63 5.28-5.14 5.56.4.35.76 1.03.76 2.08v3.08c0 .3.2.65.78.54A11.25 11.25 0 0 0 12 .75Z"/></svg>
+          </a>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <div class="page" id="app" hidden>
+    <nav>
+      <div class="w">
+        <a class="brand" href="#top" data-brand-home aria-label="Go to the landing page">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 5 18 13q5-2 10 0L39 5l2 17q1 4 1 6c0 10-8.5 16-19 16S4 38 4 28q0-2 1-6Z" fill="#F97316"/><path d="M10 11l6 5-6 3ZM36 11l-6 5 6 3Z" fill="#0F1117" opacity=".35"/><ellipse cx="15" cy="27" rx="2.4" ry="3.6" fill="#0F1117"/><circle cx="30" cy="27" r="8.5" fill="#0F1117" stroke="#E5E7EB" stroke-width="3"/><ellipse cx="30" cy="27" rx="3" ry="4.6" fill="#FBBF24"/><path d="m36 33 8 9" stroke="#E5E7EB" stroke-width="4.5" stroke-linecap="round"/><path d="m18 35 3 2.5 3-2.5" fill="none" stroke="#0F1117" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          ProofNeko
+        </a>
+        <a href="#/cases">My cases</a>
+        <a class="btn go" href="#/new">New case</a>
+      </div>
+    </nav>
+    <main class="w" id="view"></main>
+  </div>
+
+  <div id="toast" role="status"></div>
+  <dialog id="dlg"></dialog>
+  <div class="pause-dock"><button id="pause" type="button" aria-pressed="false">Pause rain</button></div>
+
+  <script type="module" src="/src/client/main.ts"></script>
+</body>
+</html>

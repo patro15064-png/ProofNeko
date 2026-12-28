@@ -1,0 +1,212 @@
+import { z } from 'zod';
+
+export const MAX_TEXT_LENGTH = 8000;
+export const MIN_TEXT_LENGTH = 20;
+export const MAX_FILE_BYTES = 8 * 1024 * 1024;
+export const MAX_LINK_JSON_BYTES = 24 * 1024;
+
+export const PointStatusSchema = z.enum(['confirmed', 'unclear', 'missing', 'added']);
+export type PointStatus = z.infer<typeof PointStatusSchema>;
+
+export const ProjectTypeSchema = z.enum(['Auto', 'Website', 'App', 'Design']);
+export type ProjectType = z.infer<typeof ProjectTypeSchema>;
+
+export const ConcreteProjectTypeSchema = z.enum(['Website', 'App', 'Design']);
+export type ConcreteProjectType = z.infer<typeof ConcreteProjectTypeSchema>;
+
+export const EngineSchema = z.enum(['ai', 'rules']);
+export type Engine = z.infer<typeof EngineSchema>;
+
+export const RiskSchema = z.union([z.literal(1), z.literal(2), z.literal(3)]);
+export type Risk = z.infer<typeof RiskSchema>;
+
+export const PointSchema = z.object({
+  id: z.string().min(1).max(120),
+  status: PointStatusSchema,
+  title: z.string().min(1).max(300),
+  quotes: z.array(z.string().max(1000)).max(10),
+  risk: RiskSchema,
+  impact: z.string().max(300),
+  question: z.string().max(400),
+  why: z.string().max(600),
+  answer: z.string().max(2000).default(''),
+  done: z.boolean().default(false),
+  ask: z.boolean().default(false),
+});
+export type Point = z.infer<typeof PointSchema>;
+
+export const ReplyAnswerSchema = z.object({
+  id: z.string().min(1).max(120),
+  a: z.string().max(2000),
+  quote: z.string().max(1000).optional(),
+  verified: z.boolean().optional(),
+  source: z.enum(['link', 'paste']).optional(),
+});
+export type ReplyAnswer = z.infer<typeof ReplyAnswerSchema>;
+
+export const ReplyPayloadSchema = z.object({
+  case: z.string().min(1).max(120),
+  answers: z.array(ReplyAnswerSchema).max(50),
+  name: z.string().max(120).default(''),
+  approve: z.boolean().default(false),
+  at: z.string().max(120).default(''),
+  source: z.enum(['link', 'paste']).optional(),
+});
+export type ReplyPayload = z.infer<typeof ReplyPayloadSchema>;
+
+export const ClientPayloadSchema = z.object({
+  case: z.string().min(1).max(120),
+  title: z.string().max(200),
+  exp: z.number().finite(),
+  ok: z.array(z.string().max(300)).max(50),
+  added: z.array(z.string().max(300)).max(50).optional(),
+  q: z.array(z.tuple([z.string().min(1).max(120), z.string().max(400)])).max(20),
+});
+export type ClientPayload = z.infer<typeof ClientPayloadSchema>;
+
+export const CaseRecordSchema = z.object({
+  version: z.literal(1).default(1),
+  engine: EngineSchema.default('rules'),
+  id: z.string().min(1).max(120),
+  title: z.string().max(200),
+  date: z.string().max(80),
+  text: z.string().max(MAX_TEXT_LENGTH),
+  type: ConcreteProjectTypeSchema,
+  points: z.array(PointSchema).max(120),
+  edited: z.boolean().default(false),
+  approved: z.string().max(120).default(''),
+  before: z.array(PointSchema).max(120).nullable().default(null),
+  reply: ReplyPayloadSchema.nullable().default(null),
+});
+export type CaseRecord = z.infer<typeof CaseRecordSchema>;
+
+export const ApiErrorCodeSchema = z.enum([
+  'bad_input',
+  'too_long',
+  'rate_limited',
+  'ai_unavailable',
+  'not_a_request',
+]);
+export type ApiErrorCode = z.infer<typeof ApiErrorCodeSchema>;
+
+export const AnalyzeRequestSchema = z.object({
+  text: z.string().min(MIN_TEXT_LENGTH).max(MAX_TEXT_LENGTH),
+  type: ProjectTypeSchema,
+  turnstileToken: z.string().max(4096).default(''),
+});
+
+export const AiPointSchema = z.object({
+  status: z.enum(['confirmed', 'unclear', 'missing']),
+  title: z.string().min(1).max(160),
+  quotes: z.array(z.string().max(500)).max(5),
+  risk: RiskSchema,
+  impact: z.string().min(1).max(200),
+  question: z.string().min(1).max(240),
+  why: z.string().min(1).max(300),
+});
+
+export const AiAnalyzeOutputSchema = z.object({
+  points: z.array(AiPointSchema).max(40),
+});
+
+export const AnalyzeResponseSchema = z.union([
+  z.object({
+    points: z.array(PointSchema).max(80),
+    engine: EngineSchema.optional(),
+  }),
+  z.object({
+    error: ApiErrorCodeSchema,
+  }),
+]);
+
+export const ReplyRequestSchema = z.object({
+  text: z.string().min(1).max(MAX_TEXT_LENGTH),
+  points: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(120),
+        title: z.string().max(300),
+        question: z.string().max(400),
+      })
+    )
+    .max(50),
+  turnstileToken: z.string().max(4096).default(''),
+});
+
+export const ReplyUpdateSchema = z.object({
+  id: z.string().min(1).max(120),
+  answer: z.string().min(1).max(1000),
+  quote: z.string().min(1).max(1000),
+});
+
+export const ReplyResponseSchema = z.union([
+  z.object({
+    updates: z.array(ReplyUpdateSchema).max(40),
+  }),
+  z.object({
+    error: ApiErrorCodeSchema,
+  }),
+]);
+
+export const MAX_STORED_CASES = 200;
+export const MAX_STORED_RAW_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Safely parse and migrate stored cases from localStorage key `pn2`.
+ * Invalid records are discarded instead of crashing the UI.
+ */
+export function parseStoredCases(raw: unknown): CaseRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: CaseRecord[] = [];
+  for (const item of raw.slice(0, MAX_STORED_CASES)) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = {
+      version: 1,
+      engine: 'rules',
+      ...(item as Record<string, unknown>),
+    };
+    const parsed = CaseRecordSchema.safeParse(candidate);
+    if (parsed.success) {
+      valid.push(parsed.data);
+    }
+  }
+  return valid;
+}
+
+/**
+ * Safely decode a base64url JSON payload with byte-size cap and Zod validation.
+ */
+export function decodeBase64UrlJson<T>(
+  encoded: string,
+  schema: z.ZodType<T>,
+  maxBytes = MAX_LINK_JSON_BYTES
+): T | null {
+  try {
+    if (!encoded || encoded.length > maxBytes * 2) return null;
+    if (!/^[A-Za-z0-9\-_=]+$/.test(encoded)) return null;
+    const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (normalized.length % 4)) % 4;
+    const padded = normalized + '='.repeat(padLen);
+    const binary = atob(padded);
+    if (binary.length > maxBytes) return null;
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const json = new TextDecoder().decode(bytes);
+    const parsedJson: unknown = JSON.parse(json);
+    const res = schema.safeParse(parsedJson);
+    return res.success ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function encodeBase64UrlJson(value: unknown): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}

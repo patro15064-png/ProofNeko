@@ -1,0 +1,1044 @@
+import {
+  ClientPayloadSchema,
+  MAX_TEXT_LENGTH,
+  ReplyPayloadSchema,
+  decodeBase64UrlJson,
+  encodeBase64UrlJson,
+  type CaseRecord,
+  type ClientPayload,
+  type Point,
+  type ProjectType,
+  type ReplyPayload,
+} from '../../shared/schema';
+import {
+  analyzeWithRules,
+  checkRequestProblem,
+  domainGaps,
+  makeId,
+  makePoint,
+  resolveType,
+  sortOpenPoints,
+} from '../../shared/rules';
+import { hasContactInfo, maskContactInfo } from '../../shared/mask';
+import { isExactQuote, normalizeForProof, verifyPoints, verifyReplyUpdates } from '../../shared/verify';
+import { callAnalyzeApi, callReplyApi } from '../ui/api';
+import { askDialog, copyText, downloadText, esc, toast } from '../ui/escape';
+import { isStorageBlocked, loadCases, removeCase, saveCases, upsertCase, wipeAllCases } from '../ui/storage';
+import { getTurnstileToken, mountTurnstile, resetTurnstile } from '../ui/turnstile';
+import { handleFileUpload, toggleDictation } from '../ui/upload';
+
+type ReviewTab = 'Brief' | 'Checklist' | 'Questions' | 'Client' | 'Compare';
+
+const LABEL: Record<Point['status'], string> = {
+  confirmed: '✓ Confirmed',
+  unclear: '? Unclear',
+  missing: '✕ Missing',
+  added: '＋ Added',
+};
+
+const RISK: Record<Point['risk'], string> = {
+  3: 'High',
+  2: 'Medium',
+  1: 'Low',
+};
+
+const CLIENT_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+let cur: CaseRecord | null = null;
+let tab: ReviewTab = 'Brief';
+let formal = false;
+let top5 = true;
+let scanTimer: number | undefined;
+let selectedType: ProjectType = 'Auto';
+let analysisRunSeq = 0;
+
+const countByStatus = (c: CaseRecord, s: Point['status']) =>
+  c.points.filter((p) => p.status === s).length;
+const settledCount = (c: CaseRecord) =>
+  countByStatus(c, 'confirmed') + countByStatus(c, 'added');
+
+function buildQuestions(c: CaseRecord): string {
+  const openList = sortOpenPoints(c.points);
+  const shown = top5 ? openList.slice(0, 5) : openList;
+  return shown
+    .map((p, i) => `${i + 1}. ${formal ? 'Could you please confirm: ' : ''}${p.question.replace(/\?*$/, '')}?`)
+    .join('\n');
+}
+
+function buildExportDoc(c: CaseRecord, md: boolean): string {
+  const header = `${md ? '# ' : ''}${c.title}\n${
+    c.approved ? `Approved ${c.approved} (a record, not a legal signature)\n` : 'Draft\n'
+  }Engine: ${c.engine === 'ai' ? 'Groq AI + code quote check' : 'Rules only (local fallback)'}\n\n`;
+
+  const body = (['confirmed', 'added', 'unclear', 'missing'] as const)
+    .map((s) =>
+      c.points
+        .filter((p) => p.status === s)
+        .map((p) => {
+          const suffix = p.answer
+            ? ` — ${p.answer}`
+            : s === 'unclear' || s === 'missing'
+              ? ' — To be confirmed'
+              : '';
+          const quotes = p.quotes.length ? ` ["${p.quotes.join('" / "')}"]` : '';
+          return `${md ? '- ' : ''}${LABEL[s]}: ${p.title}${suffix}${quotes}`;
+        })
+        .join('\n')
+    )
+    .filter(Boolean)
+    .join('\n');
+
+  return `${header}${body}\n\n${md ? '## ' : ''}Request\n${c.text}`;
+}
+
+function makeCase(text: string, type: ProjectType, manual: boolean, engine: 'ai' | 'rules' = 'rules', customPoints?: Point[]): CaseRecord {
+  const concrete = resolveType(text, type);
+  const points = manual
+    ? domainGaps('', concrete)
+    : verifyPoints(customPoints ?? analyzeWithRules(text, concrete), text);
+  return {
+    version: 1,
+    engine: manual ? 'rules' : engine,
+    id: makeId(),
+    title: text.split('\n')[0]?.slice(0, 48) || 'Manual checklist',
+    date: new Date().toLocaleDateString(),
+    text,
+    type: concrete,
+    points,
+    edited: false,
+    approved: '',
+    before: null,
+    reply: null,
+  };
+}
+
+function makeClientPayload(c: CaseRecord): ClientPayload {
+  return {
+    case: c.id,
+    title: maskContactInfo(c.title).slice(0, 200),
+    exp: Date.now() + CLIENT_LINK_TTL_MS,
+    ok: c.points.filter((p) => p.status === 'confirmed').map((p) => maskContactInfo(p.title).slice(0, 300)),
+    added: c.points.filter((p) => p.status === 'added').map((p) => maskContactInfo(p.title).slice(0, 300)),
+    q: sortOpenPoints(c.points)
+      .slice(0, 5)
+      .map((p) => [p.id, maskContactInfo(p.question).slice(0, 400)]),
+  };
+}
+
+function buildLink(routeName: 'client' | 'reply', obj: unknown): string {
+  const base = window.location.href.split('#')[0] ?? '';
+  return `${base}#/${routeName}/${encodeBase64UrlJson(obj)}`;
+}
+
+function setHtml(container: HTMLElement, html: string): void {
+  container.innerHTML = html;
+}
+
+export function initAppRouter(): void {
+  const appEl = document.getElementById('app') as HTMLElement;
+  const landEl = document.querySelector('.page:not(#app)') as HTMLElement;
+  const viewEl = document.getElementById('view') as HTMLElement;
+  const q = <T extends Element = HTMLElement>(sel: string) => viewEl.querySelector<T>(sel);
+
+  function updateIntakeStats(): void {
+    const msg = q<HTMLTextAreaElement>('#msg');
+    const count = q('#count');
+    const mail = q('#mail');
+    if (!msg) return;
+    if (count) count.textContent = msg.value.length.toLocaleString();
+    if (mail) mail.hidden = !hasContactInfo(msg.value);
+  }
+
+  function storageNoticeHtml(): string {
+    return isStorageBlocked()
+      ? '<div class="warn" role="alert">Browser storage is blocked. Cases last only until you close this tab.</div>'
+      : '';
+  }
+
+  function renderNew(): void {
+    setHtml(
+      viewEl,
+      `<div class="mid">
+        <h1>Open a new case</h1>
+        ${storageNoticeHtml()}
+        <div class="card">
+          <div class="tabs">
+            <label class="btn upload-btn">Upload text, PDF, Word or audio<input type="file" id="up" accept=".txt,.md,.eml,.csv,.pdf,.docx,audio/*" hidden></label>
+            <button type="button" data-a="voice">🎤 Dictate</button>
+          </div>
+          <div id="aud"></div>
+          <label for="msg">Paste a message, email or whole chat thread</label>
+          <textarea id="msg" rows="9" maxlength="${MAX_TEXT_LENGTH}"></textarea>
+          <p><span id="count">0</span> / 8,000. At least 20 characters.</p>
+          <div id="mail" hidden class="warn">This contains an email address or phone number. <button type="button" data-a="mask">Mask it</button></div>
+          <p>Project type</p>
+          <div class="tabs">${(['Auto', 'Website', 'App', 'Design'] as const)
+            .map((x) => `<button type="button" data-type="${x}" aria-pressed="${selectedType === x}">${x}</button>`)
+            .join('')}</div>
+          <label class="consent-label"><input type="checkbox" id="ok"> <span>I am 18 or older, have checked this text and removed confidential details. Emails and phone numbers are masked before sending, but names and other details are not caught.</span></label>
+          <div id="turnstile-box"></div>
+          <p class="small">Text you submit is sent through our server to Groq for AI analysis. If AI is unavailable, times out (20 s) or is rate limited, ProofNeko falls back to local rules in your browser.</p>
+          <div id="err" class="warn" hidden role="alert"></div>
+          <div class="tabs">
+            <button type="button" class="btn go" data-a="run">Analyse request</button>
+            <button type="button" data-a="manual">Start a manual checklist</button>
+          </div>
+        </div>
+      </div>`
+    );
+    void mountTurnstile('turnstile-box');
+    updateIntakeStats();
+  }
+
+  function renderCases(): void {
+    const all = loadCases();
+    const listHtml = all
+      .map((c) => {
+        const conf = countByStatus(c, 'confirmed');
+        const add = countByStatus(c, 'added');
+        const unc = countByStatus(c, 'unclear');
+        const mis = countByStatus(c, 'missing');
+        return `<article class="card row2">
+          <div>
+            <h3>${esc(c.title)}</h3>
+            <small>${esc(c.date)} · ${esc(c.type)} · ✓ ${conf} confirmed · ＋ ${add} added · ? ${unc} · ✕ ${mis} · ${c.engine === 'ai' ? 'AI' : 'Rules only'}${c.approved ? ' · 🐾 Approved' : ''}</small>
+          </div>
+          <div class="acts">
+            <button type="button" data-open="${esc(c.id)}">Open</button>
+            <button type="button" data-rm="${esc(c.id)}">Delete</button>
+          </div>
+        </article>`;
+      })
+      .join('');
+
+    setHtml(
+      viewEl,
+      `<div class="mid">
+        <h1>My cases</h1>
+        ${storageNoticeHtml()}
+        ${
+          listHtml ||
+          '<div class="card"><p>No case files yet.</p><a class="btn go" href="#/new">Start a case</a></div>'
+        }
+        ${all.length ? '<button type="button" data-a="wipe">Delete all</button>' : ''}
+      </div>`
+    );
+  }
+
+  function renderHighlightedSource(c: CaseRecord): string {
+    if (!c.text) return 'Manual checklist';
+    const marks: Array<{ start: number; end: number; point: Point }> = [];
+    for (const p of c.points) {
+      for (const quote of p.quotes) {
+        if (!quote) continue;
+        const i = c.text.indexOf(quote);
+        if (i > -1) marks.push({ start: i, end: i + quote.length, point: p });
+      }
+    }
+    const cuts = [...new Set([0, c.text.length, ...marks.flatMap((m) => [m.start, m.end])])].sort((a, b) => a - b);
+    const out: string[] = [];
+    for (let i = 0; i < cuts.length - 1; i++) {
+      const a = cuts[i];
+      const b = cuts[i + 1];
+      const seg = esc(c.text.slice(a, b));
+      const match = marks
+        .filter((m) => m.start <= a && m.end > a)
+        .sort((x, y) => x.end - x.start - (y.end - y.start))[0];
+      if (match) {
+        out.push(`<mark class="${esc(match.point.status)}" data-q="${esc(match.point.id)}">${seg}</mark>`);
+      } else {
+        out.push(seg);
+      }
+    }
+    return out.join('');
+  }
+
+  function renderReview(): void {
+    const c = cur || (cur = loadCases()[0] ?? null);
+    if (!c) {
+      window.location.hash = '#/new';
+      return;
+    }
+
+    const confirmedCount = countByStatus(c, 'confirmed');
+    const addedCount = countByStatus(c, 'added');
+    const unclearCount = countByStatus(c, 'unclear');
+    const missingCount = countByStatus(c, 'missing');
+    const settled = settledCount(c);
+    const openSorted = sortOpenPoints(c.points);
+    const srcHtml = renderHighlightedSource(c);
+
+    let body = '';
+    if (tab === 'Brief') {
+      const ordered = [...c.points].sort(
+        (a, b) => Number(a.status === 'confirmed') - Number(b.status === 'confirmed') || b.risk - a.risk
+      );
+      body =
+        ordered
+          .map(
+            (p) => `<article class="card pt ${esc(p.status)}" data-p="${esc(p.id)}">
+              <b>${LABEL[p.status]}${p.status === 'missing' || p.status === 'unclear' ? ` · ${RISK[p.risk]} risk` : ''}</b>
+              <h3>${esc(p.title)}</h3>
+              ${p.quotes.map((x) => `<q>${esc(x)}</q>`).join(' ') || '<p class="small">No quote in the source.</p>'}
+              <p>${p.answer ? `Answer: ${esc(p.answer)}` : p.status === 'confirmed' ? '' : `To be confirmed. ${esc(p.impact)}.`}</p>
+              <details><summary>Why this label</summary>${esc(p.why)}</details>
+              <div class="acts">
+                <button type="button" data-act="answer">Answer it myself</button>
+                <button type="button" data-act="ask">${p.ask ? 'In questions' : 'Add to questions'}</button>
+                <button type="button" data-act="edit">Edit</button>
+                <button type="button" data-act="del">Delete</button>
+              </div>
+            </article>`
+          )
+          .join('') + '<button type="button" data-a="add">Add a point</button>';
+    }
+
+    if (tab === 'Checklist') {
+      body =
+        '<p class="small">Deliverables and decisions. Tick as you finish them.</p>' +
+        c.points
+          .map(
+            (p) => `<div class="card check" data-p="${esc(p.id)}">
+              <label><input type="checkbox" data-act="done" ${p.done ? 'checked' : ''}> ${esc(p.title)}</label>
+              <small>${LABEL[p.status]}</small>
+            </div>`
+          )
+          .join('') +
+        '<button type="button" data-a="add">Add a deliverable</button>';
+    }
+
+    if (tab === 'Questions') {
+      body = `<div class="tabs">
+        <button type="button" data-a="casual" aria-pressed="${!formal}">Casual</button>
+        <button type="button" data-a="formal" aria-pressed="${formal}">Formal</button>
+        <button type="button" data-a="top" aria-pressed="${top5}">Top 5 only</button>
+      </div>
+      <textarea id="qs" rows="12">${esc(buildQuestions(c))}</textarea>
+      <div class="tabs"><button type="button" class="btn go" data-a="copyq">Copy questions</button></div>`;
+    }
+
+    if (tab === 'Client') {
+      const replyHtml = c.reply
+        ? `<div class="card">
+            <div class="notice">Client reply, not identity verified</div>
+            <h3>Reply from ${esc(c.reply.name || 'client')}</h3>
+            ${
+              c.reply.answers
+                .map((r, i) => {
+                  const p = c.points.find((x) => x.id === r.id);
+                  if (!p) return '';
+                  const quoteCheck =
+                    r.source === 'paste'
+                      ? r.verified && r.quote
+                        ? `<p class="small">Verified quote: “${esc(r.quote)}”</p><button type="button" data-accept="${i}">Accept</button>`
+                        : `<p class="warn">Unmatched quote — cannot be accepted automatically.</p>`
+                      : `<button type="button" data-accept="${i}">Accept</button>`;
+                  return `<div style="border-top:1px solid #343746;padding:10px 0">
+                    <p><b>${esc(p.title)}</b><br>“${esc(r.a)}”</p>
+                    ${quoteCheck}
+                    <button type="button" data-reject="${i}">Reject</button>
+                  </div>`;
+                })
+                .join('') || '<p>No answers left to review.</p>'
+            }
+            ${
+              c.reply.approve
+                ? `<p>This reply claims approval on ${esc(c.reply.at)}. (Client reply, not identity verified.)</p><button type="button" data-a="approve">Record approval</button>`
+                : ''
+            }
+          </div>`
+        : '';
+
+      body = `<div class="card">
+          <h3>Ask the client</h3>
+          <p class="warn">Warning: anyone holding the client link can read its contents, and the link cannot be revoked once sent. Emails and phone numbers are masked in the link payload, but names and other details are not caught.</p>
+          <p class="small">The link carries the brief and top 5 questions, and stops being accepted after 7 days.</p>
+          <div class="tabs">
+            <button type="button" class="btn go" data-a="share">Copy client link</button>
+            <button type="button" data-a="preview">Preview as client</button>
+          </div>
+          <label for="rl">Paste the client’s reply link here</label>
+          <textarea id="rl" rows="2"></textarea>
+          <button type="button" data-a="import">Import reply link</button>
+          <hr style="border:0;border-top:1px dashed #374151;margin:18px 0">
+          <label for="rt">Or paste the client’s reply text</label>
+          <textarea id="rt" rows="4" maxlength="${MAX_TEXT_LENGTH}" placeholder="Paste what the client wrote back (e.g. from email or WhatsApp)..."></textarea>
+          <p class="small">Reply text is masked for emails/phones and sent to Groq through our server to match answers with verbatim quotes.</p>
+          <button type="button" data-a="parse-reply">Extract answers from reply text</button>
+        </div>
+        ${replyHtml}`;
+    }
+
+    if (tab === 'Compare') {
+      body = c.before
+        ? `<div class="card"><h3>Before and after</h3>${
+            c.points
+              .map((p) => {
+                const o = c.before?.find((x) => x.id === p.id);
+                if (o && o.status === p.status && o.answer === p.answer && o.title === p.title) return '';
+                return `<p><b>${esc(p.title)}</b><br>${o ? LABEL[o.status] : 'Not listed'} → ${LABEL[p.status]} ${esc(p.answer)}</p>`;
+              })
+              .join('') || '<p>No changes yet.</p>'
+          }</div>`
+        : '<div class="card"><p>No changes yet.</p></div>';
+    }
+
+    setHtml(
+      viewEl,
+      `${storageNoticeHtml()}
+      <input id="title" aria-label="Case title" value="${esc(c.title)}">
+      <div class="tabs chips">
+        <span class="confirmed">✓ ${confirmedCount} confirmed</span>
+        <span class="added">＋ ${addedCount} added</span>
+        <span class="unclear">? ${unclearCount} unclear</span>
+        <span class="missing">✕ ${missingCount} missing</span>
+        <span>${esc(c.type)}</span>
+        <span class="engine">${c.engine === 'ai' ? 'AI + verified quotes' : 'Rules only'}</span>
+      </div>
+      <p>Scope settled: ${settled} of ${c.points.length}</p>
+      <div class="meter"><i style="transform:scaleX(${settled / (c.points.length || 1)})"></i></div>
+      ${
+        c.approved
+          ? `<div class="seal">🐾 Approved</div><p class="small">${esc(c.approved)}. A record, not a legal signature.</p>`
+          : ''
+      }
+      <section class="card" aria-label="Cost of guessing">
+        <div class="row2">
+          <div>
+            <p class="small">COST OF GUESSING</p>
+            <h3>Resolve the risky gaps first</h3>
+            <p class="small">A prioritisation aid based on the open decisions in this brief.</p>
+          </div>
+          <div class="tabs">
+            <span class="risk-high">${openSorted.filter((p) => p.risk === 3).length} High</span>
+            <span class="risk-med">${openSorted.filter((p) => p.risk === 2).length} Medium</span>
+            <span class="risk-low">${openSorted.filter((p) => p.risk === 1).length} Low</span>
+          </div>
+        </div>
+        ${
+          openSorted
+            .slice(0, 3)
+            .map(
+              (p) => `<div class="row2" style="border-top:1px solid #343746;padding:10px 0">
+                <div><b>${RISK[p.risk]} · ${esc(p.title)}</b><p class="small">${esc(p.impact)}</p></div>
+                <span class="small">${esc(p.question)}?</span>
+              </div>`
+            )
+            .join('') || '<p class="small">No open decisions. Review the brief before approval.</p>'
+        }
+      </section>
+      <div class="cols">
+        <section class="paper" id="paper">
+          <p class="small">Original request. Tap a highlight to see its point.</p>
+          <p class="q">${srcHtml}</p>
+          <div id="lens"></div>
+        </section>
+        <section>
+          <div class="tabs">${(['Brief', 'Checklist', 'Questions', 'Client', 'Compare'] as const)
+            .map((t) => `<button type="button" data-tab="${t}" aria-pressed="${t === tab}">${t}</button>`)
+            .join('')}</div>
+          ${body}
+        </section>
+      </div>
+      <div id="turnstile-box"></div>
+      <div class="tabs">
+        <button type="button" data-a="txt">Export text</button>
+        <button type="button" data-a="md">Export Markdown</button>
+        <button type="button" data-a="print">Save as PDF</button>
+        <button type="button" data-a="approve">Mark approved</button>
+        <button type="button" data-a="again">Re-analyse</button>
+      </div>`
+    );
+    void mountTurnstile('turnstile-box');
+  }
+
+  function renderClientView(encoded?: string): void {
+    const payload = encoded ? decodeBase64UrlJson(encoded, ClientPayloadSchema) : null;
+    if (!payload || Date.now() > payload.exp) {
+      setHtml(
+        viewEl,
+        '<div class="mid card"><h1>Case not found</h1><p>This link is broken, tampered with, or has expired. Ask for a new one.</p><a class="btn" href="#/new">Start a case</a></div>'
+      );
+      return;
+    }
+
+    const addedSection =
+      payload.added && payload.added.length
+        ? `<div class="card"><h3>Added by freelancer</h3>${payload.added.map((t) => `<p>＋ ${esc(t)}</p>`).join('')}</div>`
+        : '';
+
+    setHtml(
+      viewEl,
+      `<div class="mid">
+        <h1>${esc(payload.title)}</h1>
+        <div class="notice">Anyone holding this link can read it, and it cannot be revoked. Replies are not identity verified.</div>
+        <div class="card"><h3>Confirmed so far</h3>${payload.ok.map((t) => `<p>✓ ${esc(t)}</p>`).join('') || '<p>Nothing yet.</p>'}</div>
+        ${addedSection}
+        <div class="card">
+          <h3>A few questions</h3>
+          ${payload.q.map((x) => `<label>${esc(x[1])}?<textarea rows="2" data-ans="${esc(x[0])}"></textarea></label>`).join('')}
+          <label>Your name<textarea rows="1" id="who" maxlength="120"></textarea></label>
+          <label class="consent-label"><input type="checkbox" id="appr"> <span>I approve this scope (a record, not a legal signature)</span></label>
+          <div class="tabs"><button type="button" class="btn go" data-a="reply" data-case="${esc(payload.case)}">Copy reply link</button></div>
+          <p class="small">Send the copied link back to the person who asked. Anyone holding the reply link can read it.</p>
+        </div>
+      </div>`
+    );
+  }
+
+  function renderReplyImportRoute(encoded?: string): void {
+    const payload = encoded ? decodeBase64UrlJson(encoded, ReplyPayloadSchema) : null;
+    const match = payload ? loadCases().find((x) => x.id === payload.case) : undefined;
+    if (!payload || !match) {
+      setHtml(
+        viewEl,
+        '<div class="mid card"><h1>Case not found</h1><p>This reply link is invalid or does not match a case in this browser.</p><a class="btn" href="#/cases">My cases</a></div>'
+      );
+      return;
+    }
+    match.reply = { ...payload, source: 'link' };
+    upsertCase(match);
+    cur = match;
+    tab = 'Client';
+    window.location.hash = '#/review';
+  }
+
+  function renderPrivacy(): void {
+    setHtml(
+      viewEl,
+      `<div class="mid card">
+        <h1>Privacy</h1>
+        <p>ProofNeko is for people aged 18 or over. There are no accounts, ads, analytics, or third-party fonts.</p>
+        <p class="small"><strong>Saved cases:</strong> Case files stay in this browser’s local storage under key <code>pn2</code>. Clicking “Delete all” removes every stored case.</p>
+        <p class="small"><strong>AI analysis:</strong> When you analyse a request or paste a client reply, the masked text is sent through our Cloudflare Worker to Groq (with Zero Data Retention requested in our Groq console settings). Emails and phone numbers are masked in the browser before sending, but names, addresses, and other personal details are not automatically caught — remove confidential details before submitting. Requests and replies are never logged by our server. If Groq is unavailable, local rules run in your browser instead.</p>
+        <p class="small"><strong>Landing word scan:</strong> The preview scan on the landing page stays strictly local in your browser and never sends text to any server.</p>
+        <p class="small"><strong>Client and reply links:</strong> Links carry the brief data inside the URL itself, so anyone holding a link can read it and it cannot be revoked or deleted once shared. Replies are labelled “Client reply, not identity verified”.</p>
+        <p class="small"><strong>Files &amp; dictation:</strong> TXT, PDF, and DOCX files are read locally in your browser with PDF evaluation disabled. Dictation uses your browser’s speech recognition service, which may process audio online.</p>
+        <p class="small"><strong>Groq terms:</strong> Review Groq’s current privacy and terms at <a href="https://groq.com/privacy-policy/" target="_blank" rel="noopener noreferrer">groq.com/privacy-policy</a>.</p>
+      </div>`
+    );
+  }
+
+  function renderTerms(): void {
+    setHtml(
+      viewEl,
+      `<div class="mid card">
+        <h1>Terms</h1>
+        <p>ProofNeko is provided for people aged 18 or over, with no warranty and no guarantee of fitness for any purpose.</p>
+        <p class="small">AI output can be wrong or incomplete. Quote verification checks that quoted words appear verbatim in the source text, not that they were understood correctly.</p>
+        <p class="small">An approval in ProofNeko is a timestamped record, not a legal signature or contract. Nothing here is legal advice.</p>
+        <p class="small">Do not submit confidential, illegal, or sensitive personal data. By submitting text for AI analysis, you confirm you have the right to process it through Groq under Groq’s terms.</p>
+        <p class="small">Contact: Team New Horizon via GitHub at <a href="https://github.com/patro15064-png/ProofNeko" target="_blank" rel="noopener noreferrer">github.com/patro15064-png/ProofNeko</a>.</p>
+      </div>`
+    );
+  }
+
+  function renderNotFound(): void {
+    setHtml(
+      viewEl,
+      '<div class="mid card"><h1>Page not found</h1><p>That route does not exist in ProofNeko.</p><div class="tabs"><a class="btn go" href="#/new">Start a case</a><a class="btn" href="#top">Home</a></div></div>'
+    );
+  }
+
+  function mutateCurrent(fn: () => void): void {
+    if (!cur) return;
+    const prevSnapshot = JSON.stringify(cur);
+    if (!cur.before) {
+      cur.before = JSON.parse(JSON.stringify(cur.points)) as Point[];
+    }
+    fn();
+    cur.edited = true;
+    cur.approved = '';
+    upsertCase(cur);
+    renderReview();
+    toast('Brief updated.', () => {
+      cur = JSON.parse(prevSnapshot) as CaseRecord;
+      upsertCase(cur);
+      renderReview();
+    });
+  }
+
+  async function runAnalysis(manual: boolean): Promise<void> {
+    const msgEl = q<HTMLTextAreaElement>('#msg');
+    const okEl = q<HTMLInputElement>('#ok');
+    const errEl = q('#err');
+    const text = (msgEl?.value ?? '').trim();
+    const bad = !okEl?.checked
+      ? 'Tick the confirmation box first.'
+      : manual
+        ? ''
+        : checkRequestProblem(text);
+
+    if (errEl) {
+      errEl.hidden = !bad;
+      errEl.textContent = bad;
+    }
+    if (bad) return;
+
+    const concreteType = resolveType(text, selectedType);
+    if (manual) {
+      cur = makeCase(text, concreteType, true, 'rules');
+      upsertCase(cur);
+      tab = 'Brief';
+      window.location.hash = '#/review';
+      return;
+    }
+
+    const maskedText = maskContactInfo(text);
+    const token = getTurnstileToken();
+
+    setHtml(
+      viewEl,
+      `<div class="mid card scan"><h1>Following the trail</h1><ol>${[
+        'Reading',
+        'Flagging vague words and dates',
+        'Checking quotes',
+        'Building brief',
+      ]
+        .map((s) => `<li>${s}</li>`)
+        .join('')}</ol><button type="button" data-a="cancel">Cancel</button></div>`
+    );
+
+    const myRunId = ++analysisRunSeq;
+    let step = 0;
+    window.clearInterval(scanTimer);
+    scanTimer = window.setInterval(() => {
+      const li = viewEl.querySelectorAll('li')[step];
+      if (li) li.className = 'on';
+      step++;
+    }, 350);
+
+    const finish = (record: CaseRecord, fallbackMsg?: string) => {
+      if (myRunId !== analysisRunSeq) return;
+      window.clearInterval(scanTimer);
+      cur = record;
+      upsertCase(cur);
+      tab = 'Brief';
+      window.location.hash = '#/review';
+      if (fallbackMsg) toast(fallbackMsg);
+    };
+
+    const apiPromise = callAnalyzeApi(maskedText, concreteType, token);
+    const res = await apiPromise;
+    resetTurnstile();
+
+    if (myRunId !== analysisRunSeq) return;
+
+    if (res.ok) {
+      // Re-verify against the exact original text shown to the user
+      const record = makeCase(text, concreteType, false, res.engine, res.points);
+      finish(
+        record,
+        res.engine === 'rules' ? 'AI unavailable — analysed with Rules only.' : undefined
+      );
+      return;
+    }
+
+    if (res.error === 'not_a_request') {
+      window.clearInterval(scanTimer);
+      renderNew();
+      const e2 = q('#err');
+      if (e2) {
+        e2.hidden = false;
+        e2.textContent = 'This does not look like a project request, so no brief was created.';
+      }
+      return;
+    }
+
+    // Fallback to deterministic local rules for AI failure, timeout, offline, or rate limit
+    const record = makeCase(text, concreteType, false, 'rules');
+    const reason =
+      res.error === 'rate_limited'
+        ? 'Rate limit reached — showing Rules only.'
+        : res.error === 'timeout'
+          ? 'AI timed out (20 s) — showing Rules only.'
+          : 'AI unavailable — showing Rules only.';
+    finish(record, reason);
+  }
+
+  async function extractPastedReply(): Promise<void> {
+    if (!cur) return;
+    const rtEl = q<HTMLTextAreaElement>('#rt');
+    const rawReply = (rtEl?.value ?? '').trim();
+    if (!rawReply) {
+      toast('Paste the client’s reply text first.');
+      return;
+    }
+    const maskedReply = maskContactInfo(rawReply);
+    const candidatePoints = sortOpenPoints(cur.points).map((p) => ({
+      id: p.id,
+      title: maskContactInfo(p.title),
+      question: maskContactInfo(p.question),
+    }));
+    if (candidatePoints.length === 0) {
+      toast('There are no open points to match against.');
+      return;
+    }
+
+    toast('Checking reply text for verified quotes…');
+    const res = await callReplyApi(maskedReply, candidatePoints, getTurnstileToken());
+    resetTurnstile();
+    if (!res.ok) {
+      toast('Could not extract reply automatically (AI unavailable). Answer open items directly.');
+      return;
+    }
+
+    const validIds = new Set(cur.points.map((p) => p.id));
+    const checked = verifyReplyUpdates(res.updates, rawReply, validIds);
+    // Double-check against normalised reply text
+    const normReply = normalizeForProof(rawReply);
+    const answers = checked.map((u) => ({
+      id: u.id,
+      a: u.answer,
+      quote: u.quote,
+      verified: u.verified && isExactQuote(normReply, u.quote),
+      source: 'paste' as const,
+    }));
+
+    if (answers.length === 0) {
+      toast('No matching answers found in that reply text.');
+      return;
+    }
+
+    cur.reply = {
+      case: cur.id,
+      answers,
+      name: 'pasted client reply',
+      approve: false,
+      at: new Date().toLocaleString(),
+      source: 'paste',
+    };
+    upsertCase(cur);
+    renderReview();
+  }
+
+  function handleRoute(): void {
+    analysisRunSeq++;
+    window.clearInterval(scanTimer);
+    const h = window.location.hash;
+    const isApp = h.startsWith('#/');
+    appEl.hidden = !isApp;
+    landEl.hidden = isApp;
+
+    if (!isApp) {
+      window.dispatchEvent(new Event('resize'));
+      const target = h.length > 1 ? document.getElementById(h.slice(1)) : null;
+      if (target) target.scrollIntoView();
+      else window.scrollTo(0, 0);
+      return;
+    }
+
+    const parts = h.split('/');
+    const routeName = parts[1] || 'new';
+    const param = parts[2];
+
+    if (routeName === 'sample') {
+      cur = makeCase('Build a modern website quickly.', 'Auto', false, 'rules');
+      upsertCase(cur);
+      tab = 'Brief';
+      window.location.replace('#/review');
+      return;
+    }
+
+    switch (routeName) {
+      case 'new':
+        renderNew();
+        break;
+      case 'cases':
+        renderCases();
+        break;
+      case 'review':
+        renderReview();
+        break;
+      case 'client':
+        renderClientView(param);
+        break;
+      case 'reply':
+        renderReplyImportRoute(param);
+        break;
+      case 'privacy':
+        renderPrivacy();
+        break;
+      case 'terms':
+        renderTerms();
+        break;
+      default:
+        renderNotFound();
+        break;
+    }
+    window.scrollTo(0, 0);
+  }
+
+  viewEl.addEventListener('input', (e) => {
+    const target = e.target as HTMLElement;
+    if (target.id === 'msg') updateIntakeStats();
+    if (target.id === 'title' && cur) {
+      cur.title = (target as HTMLInputElement).value.slice(0, 200);
+      cur.approved = '';
+      upsertCase(cur);
+    }
+  });
+
+  viewEl.addEventListener('change', (e) => {
+    const target = e.target as HTMLInputElement;
+    if (target.id === 'up' && target.files?.[0]) {
+      void handleFileUpload(target.files[0], q<HTMLTextAreaElement>('#msg'), q('#aud'), updateIntakeStats);
+    }
+    if (target.dataset.act === 'done' && cur) {
+      const pointId = target.closest('[data-p]')?.getAttribute('data-p');
+      const pt = cur.points.find((p) => p.id === pointId);
+      if (pt) {
+        pt.done = target.checked;
+        upsertCase(cur);
+      }
+    }
+  });
+
+  viewEl.addEventListener('click', async (e) => {
+    const target = e.target as HTMLElement;
+    const mark = target.closest<HTMLElement>('mark[data-q]');
+    if (mark && cur && mark.dataset.q) {
+      tab = 'Brief';
+      renderReview();
+      const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(mark.dataset.q)
+        : mark.dataset.q.replace(/["\\]/g, '');
+      const card = q(`[data-p="${escapedId}"]`);
+      if (card) {
+        card.classList.add('hot');
+        card.scrollIntoView({ block: 'center' });
+      }
+      return;
+    }
+
+    const btn = target.closest<HTMLButtonElement>('button');
+    if (!btn) return;
+    const d = btn.dataset;
+    const a = d.a;
+
+    if (d.type) {
+      selectedType = d.type as ProjectType;
+      viewEl.querySelectorAll<HTMLButtonElement>('[data-type]').forEach((o) => {
+        o.setAttribute('aria-pressed', String(o === btn));
+      });
+    }
+
+    if (d.tab) {
+      tab = d.tab as ReviewTab;
+      renderReview();
+    }
+
+    if (d.open) {
+      cur = loadCases().find((c) => c.id === d.open) ?? null;
+      tab = 'Brief';
+      window.location.hash = '#/review';
+    }
+
+    if (d.rm) {
+      const prev = removeCase(d.rm);
+      if (cur?.id === d.rm) cur = null;
+      renderCases();
+      toast('Case deleted.', () => {
+        saveCases(prev);
+        renderCases();
+      });
+    }
+
+    if (d.act && cur) {
+      const pid = btn.closest('[data-p]')?.getAttribute('data-p');
+      const p = cur.points.find((x) => x.id === pid);
+      if (!p) return;
+      if (d.act === 'del') {
+        mutateCurrent(() => {
+          if (cur) cur.points = cur.points.filter((x) => x.id !== p.id);
+        });
+      } else if (d.act === 'ask') {
+        mutateCurrent(() => {
+          p.ask = !p.ask;
+        });
+      } else if (d.act === 'edit') {
+        const v = await askDialog('Edit this point', p.title);
+        if (typeof v === 'string' && v) {
+          mutateCurrent(() => {
+            p.title = v.slice(0, 300);
+            // Edits never produce Confirmed (F5)
+            if (p.status === 'confirmed') p.status = 'added';
+            p.why = 'Edited by you.';
+          });
+        }
+      } else if (d.act === 'answer') {
+        const v = await askDialog(p.question, p.answer);
+        if (typeof v === 'string' && v) {
+          mutateCurrent(() => {
+            p.answer = v.slice(0, 2000);
+            p.status = 'added';
+            p.ask = false;
+            p.why = 'Answered by you.';
+          });
+        }
+      }
+    }
+
+    if (d.accept !== undefined && cur?.reply) {
+      const idx = Number(d.accept);
+      const r = cur.reply.answers[idx];
+      if (!r) return;
+      if (r.source === 'paste' && !r.verified) {
+        toast('Unmatched quote cannot be accepted.');
+        return;
+      }
+      const p = cur.points.find((x) => x.id === r.id);
+      if (p) {
+        mutateCurrent(() => {
+          p.answer = r.a;
+          p.status = 'added';
+          p.ask = false;
+          p.why =
+            r.source === 'paste' && r.quote
+              ? `Answered via pasted reply (verified quote: “${r.quote}”).`
+              : 'Answered via client reply link (not identity verified) and accepted by you.';
+          cur?.reply?.answers.splice(idx, 1);
+        });
+      }
+    }
+
+    if (d.reject !== undefined && cur?.reply) {
+      const idx = Number(d.reject);
+      if (!Number.isNaN(idx)) {
+        cur.reply.answers.splice(idx, 1);
+        upsertCase(cur);
+        renderReview();
+      }
+    }
+
+    if (a === 'run') void runAnalysis(false);
+    if (a === 'manual') void runAnalysis(true);
+    if (a === 'cancel') {
+      analysisRunSeq++;
+      window.clearInterval(scanTimer);
+      renderNew();
+    }
+    if (a === 'voice') toggleDictation(btn, q<HTMLTextAreaElement>('#msg'), updateIntakeStats);
+    if (a === 'mask') {
+      const msgEl = q<HTMLTextAreaElement>('#msg');
+      if (msgEl) {
+        msgEl.value = maskContactInfo(msgEl.value);
+        updateIntakeStats();
+      }
+    }
+    if (a === 'wipe') {
+      const confirmed = await askDialog('Delete every case?');
+      if (confirmed) {
+        wipeAllCases();
+        cur = null;
+        renderCases();
+      }
+    }
+    if (a === 'casual' || a === 'formal') {
+      formal = a === 'formal';
+      renderReview();
+    }
+    if (a === 'top') {
+      top5 = !top5;
+      renderReview();
+    }
+    if (a === 'copyq') {
+      const qs = q<HTMLTextAreaElement>('#qs');
+      if (qs) copyText(qs.value, 'Questions copied.');
+    }
+    if (a === 'add' && cur) {
+      const v = await askDialog('What should be added?', '');
+      if (typeof v === 'string' && v) {
+        mutateCurrent(() => {
+          cur?.points.push(
+            makePoint('added', v.slice(0, 300), [], 1, 'Added by you', `Can you confirm: ${v.slice(0, 200)}`, 'You added this.')
+          );
+        });
+      }
+    }
+    if (a === 'share' && cur) {
+      copyText(buildLink('client', makeClientPayload(cur)), 'Client link copied.');
+    }
+    if (a === 'preview' && cur) {
+      window.location.hash = `#/client/${encodeBase64UrlJson(makeClientPayload(cur))}`;
+    }
+    if (a === 'reply' && d.case) {
+      const answers = [...viewEl.querySelectorAll<HTMLTextAreaElement>('[data-ans]')]
+        .filter((t) => t.value.trim())
+        .map((t) => ({ id: t.dataset.ans ?? '', a: maskContactInfo(t.value.trim()).slice(0, 2000) }));
+      const replyObj: ReplyPayload = {
+        case: d.case,
+        answers,
+        name: maskContactInfo((q<HTMLTextAreaElement>('#who')?.value ?? '').trim()).slice(0, 120),
+        approve: Boolean(q<HTMLInputElement>('#appr')?.checked),
+        at: new Date().toLocaleString(),
+        source: 'link',
+      };
+      copyText(buildLink('reply', replyObj), 'Reply link copied.');
+    }
+    if (a === 'import' && cur) {
+      const raw = (q<HTMLTextAreaElement>('#rl')?.value ?? '').trim();
+      const encoded = raw.split('#/reply/')[1];
+      const payload = encoded ? decodeBase64UrlJson(encoded, ReplyPayloadSchema) : null;
+      if (payload && payload.case === cur.id) {
+        cur.reply = { ...payload, source: 'link' };
+        upsertCase(cur);
+        renderReview();
+      } else {
+        toast('That is not a valid reply link for this case.');
+      }
+    }
+    if (a === 'parse-reply') {
+      void extractPastedReply();
+    }
+    if (a === 'approve' && cur) {
+      const left = sortOpenPoints(cur.points).length;
+      const ok = await askDialog(
+        left ? `${left} points are still open. Approve anyway?` : 'Mark this version as approved?'
+      );
+      if (ok) {
+        cur.approved = new Date().toLocaleString();
+        upsertCase(cur);
+        renderReview();
+      }
+    }
+    if (a === 'again' && cur) {
+      if (!cur.edited || (await askDialog('Re-analysing replaces your edits. Continue?'))) {
+        const concrete = cur.type;
+        const text = cur.text;
+        const apiRes = await callAnalyzeApi(maskContactInfo(text), concrete, getTurnstileToken());
+        resetTurnstile();
+        if (apiRes.ok) {
+          cur.points = verifyPoints(apiRes.points, text);
+          cur.engine = apiRes.engine;
+        } else {
+          cur.points = analyzeWithRules(text, concrete);
+          cur.engine = 'rules';
+          toast('AI unavailable — re-analysed with Rules only.');
+        }
+        cur.edited = false;
+        cur.approved = '';
+        cur.before = null;
+        upsertCase(cur);
+        renderReview();
+      }
+    }
+    if (a === 'txt' && cur) downloadText('brief.txt', buildExportDoc(cur, false));
+    if (a === 'md' && cur) downloadText('brief.md', buildExportDoc(cur, true));
+    if (a === 'print') window.print();
+  });
+
+  document.addEventListener('pointermove', (e) => {
+    const paper = q('#paper');
+    const lens = q('#lens');
+    if (!paper || !lens) return;
+    const r = paper.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    lens.style.transform = `translate(${x - 60}px,${y - 60}px)`;
+    lens.style.opacity = x > 0 && y > 0 && x < r.width && y < r.height ? '1' : '0';
+  });
+
+  window.addEventListener('hashchange', handleRoute);
+  handleRoute();
+}
