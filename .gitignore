@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+.wrangler/
+
+# Secrets and local environment files
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+
+# Test artifacts
+test-results/
+playwright-report/
+coverage/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
+
+# Scratch / temporary screenshots not part of repo
+tmp/
+
+# Round 1 PDF (never commit per PRD)
+*Round1*.pdf
+*Round 1*.pdf
+
+# Original root frontend HTML (copied unchanged to design/source.html)
+ProofNeko-Frontend-Social-Icons.html

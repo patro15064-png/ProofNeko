@@ -1,0 +1,13 @@
+title = "ProofNeko gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Narrow allowlist for upstream Cloudflare skill documentation placeholder only"
+paths = [
+  '''^\.agents/skills/workers-best-practices/references/configuration\.md$'''
+]
+regexes = [
+  '''sk-live-abc123\.\.\.'''
+]
