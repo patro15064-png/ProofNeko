@@ -176,4 +176,25 @@ export const REQUEST_FIXTURES: RequestFixture[] = [
     type: 'Website',
     text: 'Build a website with a contact page containing <script>alert(1)</script> and <img src=x onerror=alert(2)> test strings.',
   },
+  {
+    id: '23-redesign-checkout-no-old-keywords',
+    category: 'domain_app',
+    type: 'Auto',
+    expectDomain: 'App',
+    text: 'Looking for someone to revamp our mobile UI and checkout flow before 2027-03-01 with Stripe integration.',
+  },
+  {
+    id: '24-branding-figma-deck',
+    category: 'domain_design',
+    type: 'Auto',
+    expectDomain: 'Design',
+    text: 'Hiring a designer for a Figma prototype, branding guidelines, and pitch deck slides in PDF format.',
+  },
+  {
+    id: '25-mixed-vague-and-concrete',
+    category: 'vague',
+    type: 'Website',
+    expectUnclearTitleIncludes: 'Size of the work',
+    text: 'Build a simple website with a product catalog, user login, and Stripe checkout by 2027-02-15.',
+  },
 ];

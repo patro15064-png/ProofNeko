@@ -474,10 +474,11 @@ export function startAtmosphere(): void {
         makeTex(fgC, 1);
         makeTex(bgC, 2);
 
+        const uResolution = gl.getUniformLocation(prog, 'u_resolution');
         gl.uniform1i(gl.getUniformLocation(prog, 'u_waterMap'), 0);
         gl.uniform1i(gl.getUniformLocation(prog, 'u_textureFg'), 1);
         gl.uniform1i(gl.getUniformLocation(prog, 'u_textureBg'), 2);
-        gl.uniform2f(gl.getUniformLocation(prog, 'u_resolution'), cvs.width, cvs.height);
+        gl.uniform2f(uResolution, cvs.width, cvs.height);
         gl.uniform1f(gl.getUniformLocation(prog, 'u_textureRatio'), bg.naturalWidth / Math.max(1, bg.naturalHeight));
         gl.uniform1f(gl.getUniformLocation(prog, 'u_minRefraction'), 190);
         gl.uniform1f(gl.getUniformLocation(prog, 'u_refractionDelta'), 420);
@@ -485,6 +486,31 @@ export function startAtmosphere(): void {
         gl.uniform1f(gl.getUniformLocation(prog, 'u_alphaMultiply'), 10);
         gl.uniform1f(gl.getUniformLocation(prog, 'u_alphaSubtract'), 3);
         const uParallax = gl.getUniformLocation(prog, 'u_parallax');
+
+        window.addEventListener(
+          'resize',
+          () => {
+            if (!gl) return;
+            const newW = Math.max(1, (vpW() * dpr) | 0);
+            const newH = Math.max(1, (vpH() * dpr) | 0);
+            if (newW === cvs.width && newH === cvs.height) return;
+            cvs.width = newW;
+            cvs.height = newH;
+            rainCanvas.width = newW;
+            rainCanvas.height = newH;
+            texCanvas.width = newW;
+            texCanvas.height = newH;
+            gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+            gl.bufferData(
+              gl.ARRAY_BUFFER,
+              new Float32Array([0, 0, newW, 0, 0, newH, 0, newH, newW, 0, newW, newH]),
+              gl.STATIC_DRAW
+            );
+            gl.uniform2f(uResolution, newW, newH);
+            if (rainPaused) renderGL();
+          },
+          { passive: true }
+        );
 
         for (let i = 0; i < 24; i++) {
           const r = random(minR, maxR, (v) => Math.pow(v, 2.2));

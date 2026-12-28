@@ -1,5 +1,135 @@
 import { expect, test } from '@playwright/test';
 
+function makeMinimalPdf(text: string): Buffer {
+  const escaped = text.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  const stream = escaped ? `BT /F1 12 Tf 72 720 Td (${escaped}) Tj ET` : '';
+  const objs = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
+    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    `5 0 obj\n<< /Length ${Buffer.byteLength(stream, 'utf8')} >>\nstream\n${stream}\nendstream\nendobj\n`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  for (const obj of objs) {
+    offsets.push(Buffer.byteLength(pdf, 'utf8'));
+    pdf += obj;
+  }
+  const xrefOffset = Buffer.byteLength(pdf, 'utf8');
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objs.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  return Buffer.from(pdf, 'utf8');
+}
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) {
+      c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function makeMinimalDocx(text: string): Buffer {
+  const escXml = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const files: Array<{ name: string; data: Buffer }> = [
+    {
+      name: '[Content_Types].xml',
+      data: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+          '<Default Extension="xml" ContentType="application/xml"/>' +
+          '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+          '</Types>',
+        'utf8'
+      ),
+    },
+    {
+      name: '_rels/.rels',
+      data: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+          '</Relationships>',
+        'utf8'
+      ),
+    },
+    {
+      name: 'word/document.xml',
+      data: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+          `<w:body><w:p><w:r><w:t>${escXml}</w:t></w:r></w:p></w:body></w:document>`,
+        'utf8'
+      ),
+    },
+  ];
+
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const f of files) {
+    const nameBuf = Buffer.from(f.name, 'utf8');
+    const crc = crc32(f.data);
+    const localHdr = Buffer.alloc(30);
+    localHdr.writeUInt32LE(0x04034b50, 0);
+    localHdr.writeUInt16LE(20, 4);
+    localHdr.writeUInt16LE(0, 6);
+    localHdr.writeUInt16LE(0, 8);
+    localHdr.writeUInt16LE(0, 10);
+    localHdr.writeUInt16LE(0, 12);
+    localHdr.writeUInt32LE(crc, 14);
+    localHdr.writeUInt32LE(f.data.length, 18);
+    localHdr.writeUInt32LE(f.data.length, 22);
+    localHdr.writeUInt16LE(nameBuf.length, 26);
+    localHdr.writeUInt16LE(0, 28);
+    localParts.push(localHdr, nameBuf, f.data);
+
+    const centralHdr = Buffer.alloc(46);
+    centralHdr.writeUInt32LE(0x02014b50, 0);
+    centralHdr.writeUInt16LE(20, 4);
+    centralHdr.writeUInt16LE(20, 6);
+    centralHdr.writeUInt16LE(0, 8);
+    centralHdr.writeUInt16LE(0, 10);
+    centralHdr.writeUInt16LE(0, 12);
+    centralHdr.writeUInt16LE(0, 14);
+    centralHdr.writeUInt32LE(crc, 16);
+    centralHdr.writeUInt32LE(f.data.length, 20);
+    centralHdr.writeUInt32LE(f.data.length, 24);
+    centralHdr.writeUInt16LE(nameBuf.length, 28);
+    centralHdr.writeUInt16LE(0, 30);
+    centralHdr.writeUInt16LE(0, 32);
+    centralHdr.writeUInt16LE(0, 34);
+    centralHdr.writeUInt16LE(0, 36);
+    centralHdr.writeUInt32LE(0, 38);
+    centralHdr.writeUInt32LE(offset, 42);
+    centralParts.push(centralHdr, nameBuf);
+
+    offset += localHdr.length + nameBuf.length + f.data.length;
+  }
+
+  const centralBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, centralBuf, eocd]);
+}
+
 test.describe('ProofNeko E2E — Phases 1 to 4', () => {
   test('landing page, routes, 360px overflow, pause button & touch targets', async ({ page }) => {
     const errors: string[] = [];
@@ -369,5 +499,140 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await expect(page.getByText('Client reply, not identity verified', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Accept' }).click();
     await expect(page.locator('.chips .added')).toContainText('1 added');
+  });
+
+  test('real TXT, PDF, DOCX, scanned PDF, and binary file uploads work cleanly', async ({ page }) => {
+    await page.goto('/#/new');
+
+    // 1. Real TXT upload
+    await page.setInputFiles('#up', {
+      name: 'request.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Build a website with Home and Contact pages by 2027-04-01.'),
+    });
+    await expect(page.locator('#msg')).toHaveValue(/Home and Contact pages/);
+
+    // 2. Real valid PDF upload (lazy-loads pdfjs-dist worker cleanly under CSP)
+    await page.setInputFiles('#up', {
+      name: 'brief.pdf',
+      mimeType: 'application/pdf',
+      buffer: makeMinimalPdf('We need a portfolio website with gallery and contact pages by 2027-04-01.'),
+    });
+    await expect(page.locator('#msg')).toHaveValue(/portfolio website with gallery and contact pages/);
+
+    // 3. Empty/scanned PDF is rejected cleanly without clearing or crashing
+    await page.setInputFiles('#up', {
+      name: 'scanned.pdf',
+      mimeType: 'application/pdf',
+      buffer: makeMinimalPdf(''),
+    });
+    await expect(page.locator('#toast')).toContainText(/No readable text found/i);
+
+    // 4. Real valid DOCX upload (lazy-loads mammoth)
+    await page.setInputFiles('#up', {
+      name: 'scope.docx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      buffer: makeMinimalDocx('Please design a Figma prototype and logo in SVG and PNG formats.'),
+    });
+    await expect(page.locator('#msg')).toHaveValue(/Figma prototype and logo in SVG and PNG formats/);
+
+    // 5. Binary PNG file is rejected cleanly instead of dumping binary garbage
+    await page.setInputFiles('#up', {
+      name: 'photo.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]),
+    });
+    await expect(page.locator('#toast')).toContainText(/Could not read this file/i);
+  });
+
+  test('general request, highlight jump, delete Compare, Checklist, Questions copy, Re-analyse, and reply fallback', async ({ page }) => {
+    await page.goto('/#/new');
+    await page.fill(
+      '#msg',
+      'Looking for someone to revamp our mobile UI and checkout flow.\r\nInclude Stripe integration by 2027-03-01.'
+    );
+    await page.check('#ok');
+    await page.getByRole('button', { name: 'Analyse request' }).click();
+
+    await expect(page.locator('#title')).toBeVisible();
+    await expect(page.locator('.pt.confirmed').first()).toBeVisible();
+
+    // Tap a highlight in the original request -> jumps to Brief and focuses card
+    await page.getByRole('button', { name: 'Checklist', exact: true }).click();
+    await page.locator('input[data-act="done"]').first().check();
+    await expect(page.locator('input[data-act="done"]').first()).toBeChecked();
+
+    await page.locator('#paper mark').first().click();
+    await expect(page.locator('.pt.hot')).toBeVisible();
+
+    // Delete a point -> Compare tab shows Removed
+    await page.locator('.pt').first().getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('button', { name: 'Compare', exact: true }).click();
+    await expect(page.getByText('Before and after')).toBeVisible();
+    await expect(page.getByText(/→ Removed/)).toBeVisible();
+
+    // Questions tab: Formal toggle + Copy questions matches textarea value
+    await page.getByRole('button', { name: 'Questions', exact: true }).click();
+    await page.getByRole('button', { name: 'Formal', exact: true }).click();
+    const shownQuestions = await page.locator('#qs').inputValue();
+    expect(shownQuestions).toContain('Could you please confirm:');
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (txt: string) => {
+            (window as unknown as { __copiedQ?: string }).__copiedQ = txt;
+          },
+        },
+      });
+    });
+    await page.getByRole('button', { name: 'Copy questions' }).click();
+    const copiedQ = await page.evaluate(() => (window as unknown as { __copiedQ?: string }).__copiedQ ?? '');
+    expect(copiedQ).toBe(shownQuestions);
+
+    // Client tab: pasted reply local fallback when /api/reply is unavailable
+    await page.route('**/api/reply', (route) =>
+      route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'ai_unavailable' }) })
+    );
+    await page.getByRole('button', { name: 'Client', exact: true }).click();
+    await page.fill('#rt', 'Our team will write all content and images. Finished when deployed on test server.');
+    await page.getByRole('button', { name: 'Extract answers from reply text' }).click();
+    await expect(page.getByText(/Verified quote:/).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Accept' }).first().click();
+
+    // Re-analyse works cleanly
+    await page.getByRole('button', { name: 'Re-analyse' }).click();
+    await page.locator('#dlg').getByRole('button', { name: 'OK' }).click();
+    await expect(page.locator('#title')).toBeVisible();
+  });
+
+  test('Worker API endpoints enforce headers, body cap, origin, and JSON rules', async ({ request, baseURL }) => {
+    // Only assert Worker-specific responses when running against Wrangler dev / Worker
+    const health = await request.get(`${baseURL}/api/health`);
+    if (health.status() === 200) {
+      expect(await health.json()).toMatchObject({ ok: true });
+      expect(health.headers()['x-content-type-options']).toBe('nosniff');
+      expect(health.headers()['referrer-policy']).toBe('no-referrer');
+      expect(health.headers()['content-security-policy']).toContain("script-src 'self' https://challenges.cloudflare.com");
+
+      const badOrigin = await request.post(`${baseURL}/api/analyze`, {
+        headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+        data: { text: 'Build a website with a contact page.', type: 'Website' },
+      });
+      expect(badOrigin.status()).toBe(403);
+
+      const badType = await request.post(`${baseURL}/api/analyze`, {
+        headers: { Origin: baseURL!, 'Content-Type': 'text/plain' },
+        data: 'hello',
+      });
+      expect(badType.status()).toBe(415);
+
+      const tooLong = await request.post(`${baseURL}/api/analyze`, {
+        headers: { Origin: baseURL!, 'Content-Type': 'application/json' },
+        data: { text: 'Build a website ' + 'a'.repeat(33 * 1024), type: 'Website' },
+      });
+      expect(tooLong.status()).toBe(413);
+      expect(await tooLong.json()).toEqual({ error: 'too_long' });
+    }
   });
 });

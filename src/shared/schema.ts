@@ -97,16 +97,16 @@ export const AnalyzeRequestSchema = z.object({
 
 export const AiPointSchema = z.object({
   status: z.enum(['confirmed', 'unclear', 'missing']),
-  title: z.string().min(1).max(160),
-  quotes: z.array(z.string().max(500)).max(5),
+  title: z.string().min(1).max(300),
+  quotes: z.array(z.string().max(1000)).max(10),
   risk: RiskSchema,
-  impact: z.string().min(1).max(200),
-  question: z.string().min(1).max(240),
-  why: z.string().min(1).max(300),
+  impact: z.string().min(1).max(300),
+  question: z.string().min(1).max(400),
+  why: z.string().min(1).max(600),
 });
 
 export const AiAnalyzeOutputSchema = z.object({
-  points: z.array(AiPointSchema).max(40),
+  points: z.array(AiPointSchema).max(80),
 });
 
 export const AnalyzeResponseSchema = z.union([

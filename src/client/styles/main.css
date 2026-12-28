@@ -1066,20 +1066,42 @@ mark.unclear {
   #pause,
   .pause-dock,
   #toast,
-  .tabs,
+  .tabs:not(.chips),
   .acts,
-  #lens {
+  #lens,
+  #turnstile-box {
     display: none !important;
   }
 
   body,
-  .card {
-    background: #fff;
-    color: #000;
+  .card,
+  .paper,
+  .notice,
+  .warn {
+    background: #fff !important;
+    color: #111 !important;
+    border-color: #d1d5db !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+
+  .small,
+  .paper .small {
+    color: #374151 !important;
+  }
+
+  .chips span {
+    background: #f3f4f6 !important;
+    color: #111 !important;
+    border: 1px solid #d1d5db;
+  }
+
+  .seal {
+    color: #166534 !important;
   }
 
   #title {
-    color: #000;
+    color: #000 !important;
   }
 }
 

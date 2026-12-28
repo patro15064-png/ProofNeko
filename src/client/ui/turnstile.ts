@@ -1,7 +1,6 @@
 /**
  * Lazy Cloudflare Turnstile integration.
- * If no site key is configured (meta[name="turnstile-sitekey"] empty), returns "".
- * In production, set the site key via Wrangler/HTML meta tag or public config endpoint.
+ * If no site key is configured (meta[name="turnstile-sitekey"] empty and /api/health returns ""), returns "".
  */
 
 interface TurnstileApi {
@@ -16,6 +15,7 @@ interface TurnstileApi {
     }
   ) => string;
   reset: (widgetId: string) => void;
+  remove?: (widgetId: string) => void;
   getResponse: (widgetId: string) => string | undefined;
 }
 
@@ -28,7 +28,9 @@ declare global {
 let cachedSiteKey: string | null = null;
 let loadPromise: Promise<void> | null = null;
 let activeWidgetId: string | null = null;
+let activeContainerId: string | null = null;
 let lastToken = '';
+let widgetRendered = false;
 
 export async function getTurnstileSiteKey(): Promise<string> {
   if (cachedSiteKey !== null) return cachedSiteKey;
@@ -41,15 +43,15 @@ export async function getTurnstileSiteKey(): Promise<string> {
     const res = await fetch('/api/health');
     if (res.ok) {
       const data = (await res.json()) as { turnstileSiteKey?: string };
-      if (typeof data.turnstileSiteKey === 'string' && data.turnstileSiteKey.trim()) {
+      if (typeof data.turnstileSiteKey === 'string') {
         cachedSiteKey = data.turnstileSiteKey.trim();
         return cachedSiteKey;
       }
     }
   } catch {
-    // Offline or no worker running
+    // Offline or no worker running — don't permanently cache failure
+    return '';
   }
-  cachedSiteKey = '';
   return '';
 }
 
@@ -62,19 +64,35 @@ function loadTurnstileScript(): Promise<void> {
     s.async = true;
     s.defer = true;
     s.onload = () => resolve();
-    s.onerror = () => reject(new Error('turnstile load failed'));
+    s.onerror = () => {
+      loadPromise = null;
+      reject(new Error('turnstile load failed'));
+    };
     document.head.append(s);
   });
   return loadPromise;
 }
 
-export async function mountTurnstile(containerId: string): Promise<void> {
+export async function mountTurnstile(containerId: string): Promise<boolean> {
   const sitekey = await getTurnstileSiteKey();
   const container = document.getElementById(containerId);
-  if (!sitekey || !container) return;
+  if (!sitekey || !container) {
+    widgetRendered = false;
+    return false;
+  }
   try {
     await loadTurnstileScript();
-    if (!window.turnstile) return;
+    if (!window.turnstile) return false;
+    if (activeWidgetId && window.turnstile.remove) {
+      try {
+        window.turnstile.remove(activeWidgetId);
+      } catch {
+        // Ignore stale widget removal
+      }
+    }
+    lastToken = '';
+    activeWidgetId = null;
+    activeContainerId = containerId;
     container.textContent = '';
     activeWidgetId = window.turnstile.render(container, {
       sitekey,
@@ -89,14 +107,28 @@ export async function mountTurnstile(containerId: string): Promise<void> {
         lastToken = '';
       },
     });
+    widgetRendered = true;
+    return true;
   } catch {
-    // Ignore when offline or blocked; Worker enforces Turnstile when configured
+    widgetRendered = false;
+    return false;
   }
+}
+
+export function isTurnstileWaitingForToken(): boolean {
+  if (!widgetRendered || !activeContainerId) return false;
+  const el = document.getElementById(activeContainerId);
+  if (!el || !el.isConnected) return false;
+  return !getTurnstileToken();
 }
 
 export function getTurnstileToken(): string {
   if (activeWidgetId && window.turnstile) {
-    return window.turnstile.getResponse(activeWidgetId) || lastToken;
+    try {
+      return window.turnstile.getResponse(activeWidgetId) || lastToken;
+    } catch {
+      return lastToken;
+    }
   }
   return lastToken;
 }

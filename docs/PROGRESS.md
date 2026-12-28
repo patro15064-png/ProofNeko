@@ -42,19 +42,15 @@
 - **Evidence:** `npm.cmd audit --audit-level=high` -> `found 0 vulnerabilities`. Static scan found `Math.random` only in `rain.ts` visual animation. Typechecks, 51/51 unit tests, production build, `wrangler deploy --dry-run`, and Gitleaks re-verified clean after fixes.
 
 ## Phase 6: Deploy and live QA
-- **Done:** Deployed to Cloudflare Workers at `https://proofneko.patro15064.workers.dev` (Version ID `c3d317f7-ea66-4b2e-8ae5-851928a702a4`, upload 805.64 KiB / gzip 130.38 KiB, startup 42 ms). Ran live signed-out QA (headers, negative API checks, 360/768/1440px routes, keyboard focus, reduced motion, offline sample case, live analysis fallback).
+- **Done:** Created Cloudflare Turnstile widget `"ProofNeko"` (`0x4AAAAAAHFjN8r3ACqfO053`) and uploaded `TURNSTILE_SECRET` to Cloudflare Worker secrets; fixed `wrangler.jsonc` `compatibility_date` (`2026-12-22`) so local `wrangler dev` runs; fixed Groq `openai/gpt-oss-20b` `reasoning_effort: 'low'` + `3200` token cap; broadened `rules.ts` / `verify.ts` for arbitrary project requests, WhatsApp/bullet threads, mixed vague+concrete clauses, and local pasted-reply fallback; fixed CRLF/Unicode source highlighting, `Compare` deleted-item tracking, `Client` reply approval & dismiss, audio/binary file upload handling, WebGL resize, Turnstile lifecycle/403 fallback, and `@media print`. Deployed to `https://proofneko.patro15064.workers.dev` (Version ID `a1010d94-d0ab-4531-b3c8-5ff1482fe3af`, upload 810.99 KiB / gzip 132.13 KiB, startup 24 ms).
 - **Evidence:**
-  - `npm.cmd run test:unit` -> **55/55 tests passed** (5 files, including Phase 5 regression tests for Turnstile hostname mismatch, fail-closed `RATE_LIMITER`, `<OPEN_ITEMS>` masking & delimiting, and 200-case storage cap).
-  - `tests/e2e/proofneko.spec.ts` -> **8/8 tests passed** (including bad PDF upload, full client-link -> reply-link roundtrip with contact masking, unmatched reply quote rejection, offline `#/sample` with zero `/api/` calls, approval reset, forged link, malformed storage, delete all, reduced motion).
-  - GitHub API confirmed `secret_scanning: enabled` and `secret_scanning_push_protection: enabled` on `patro15064-png/ProofNeko`.
-  - Security headers verified on `/` and `/api/health`: strict CSP (`script-src 'self' https://challenges.cloudflare.com`, no `unsafe-inline`/`unsafe-eval` for scripts, `frame-ancestors 'none'`), HSTS, `nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy: microphone=(self), camera=(), geolocation=()`, `X-Frame-Options: DENY`, no permissive CORS.
-  - Negative API checks: cross-origin `POST /api/analyze` -> `403` (no CORS); non-JSON -> `415`; 33 KB body -> `413 {"error":"too_long"}`; missing Turnstile secret -> fails closed `403 {"error":"bad_input"}`.
-  - Routes `/`, `#/new`, `#/sample`, `#/cases`, `#/privacy`, `#/terms`, `#/does-not-exist`: `overflow360: 0`, `pausePos360: "static"`, `tabletOverflow: 0`, `tabletPausePos: "static"`, `errors: []`.
-  - Reduced motion defaults rain button to `Play rain`. Keyboard `Tab` focuses `A` (`ProofNeko`). Offline `#/sample` loads cleanly after initial visit. Live analysis gracefully falls back to `Rules only` (`✓ 1 confirmed`, `＋ 0 added`).
-  - Live mobile (`360px`) Playwright timings: cold first-visit TTFB `696 ms`, FCP `4640 ms`, LCP `4640 ms`, Load `11333 ms`; **warm reload TTFB `261 ms`, FCP `596 ms`, Load `926 ms`**. (Formal Lighthouse score deferred until before Phase 7.)
+  - `npm.cmd run typecheck` and `tsc -p tsconfig.worker.json --noEmit` -> exit 0.
+  - `npm.cmd run test:unit` -> **63/63 tests passed** across 5 files (including 25+ fixtures, general non-keyword requests, mixed vague+concrete clauses, WhatsApp/bullet threads, `extractReplyWithRules`, and Groq `reasoning_effort: 'low'` Worker test).
+  - `npm.cmd run test:e2e` against local `wrangler dev` (`http://127.0.0.1:8787`) -> **11/11 tests passed** (27.7s), including real TXT/PDF/DOCX/scanned-PDF/PNG uploads, highlight jump, `Compare` deleted items, `Checklist`, `Questions` copy, `Re-analyse`, pasted-reply local fallback, and real Worker API security checks.
+  - Live `https://proofneko.patro15064.workers.dev` E2E run (`PW_BASE_URL=https://proofneko.patro15064.workers.dev`) -> **11/11 tests passed** (54.5s).
+  - `npx.cmd wrangler secret list` -> `TURNSTILE_SECRET` configured; `/api/health` -> `200 {"ok":true,"turnstileSiteKey":"0x4AAAAAAHFjN8r3ACqfO053"}`.
+  - `npm.cmd audit --audit-level=high` -> `found 0 vulnerabilities`; `gitleaks detect --source . --verbose` -> `no leaks found`.
 
 ## Blocked / Pending Suraj
-- `GROQ_API_KEY` (set via `npx wrangler secret put GROQ_API_KEY`; also enable Zero Data Retention in Groq console Data Controls). Without it, live `/api/analyze` fails closed and the client cleanly falls back to `"Rules only"`.
-- `TURNSTILE_SITE_KEY` & `TURNSTILE_SECRET` (optional Turnstile widget setup if Suraj wants live AI enabled with bot protection).
-- Fine-grained GitHub token scoped only to `ProofNeko` (optional; `secret_scanning` and `secret_scanning_push_protection` are already `enabled`).
+- `GROQ_API_KEY`: Run `npx wrangler secret put GROQ_API_KEY` (and enable Zero Data Retention in Groq console Data Controls). Turnstile (`TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET`) is now live and verified; once `GROQ_API_KEY` is added, Groq AI analysis and reply extraction work immediately without another code deploy.
 - Phase 7 held per Suraj's request until additional features are added.

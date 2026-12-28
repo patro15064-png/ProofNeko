@@ -59,3 +59,13 @@ Verified against `https://registry.npmjs.org/<pkg>` publish timestamps on or bef
 ### Touch targets & Pause button placement
 - Bug 3 fix extended through `max-width: 1260px` after visual screenshot inspection showed the fixed `#pause` button touched the bottom-left edge of the review card at `768px` tablet width.
 
+## General-Case Fixes, Turnstile & Worker Repair (2026-12-28)
+
+### Turnstile widget setup
+- Created managed Cloudflare Turnstile widget `"ProofNeko"` (`sitekey: 0x4AAAAAAHFjN8r3ACqfO053`) for `proofneko.patro15064.workers.dev`, `localhost`, and `127.0.0.1` via `wrangler turnstile widget create`.
+- Stored `TURNSTILE_SECRET` as a Cloudflare Worker secret via `wrangler secret put` and set the public `TURNSTILE_SITE_KEY` in `wrangler.jsonc` `vars`.
+
+### Wrangler `compatibility_date` & Groq reasoning configuration
+- Updated `wrangler.jsonc` `compatibility_date` from `2026-12-28` to `2026-12-22` (the newest compatibility date supported by the installed `workerd` runtime in `wrangler 4.173.1`) so `wrangler dev` runs cleanly locally.
+- Verified in Groq docs (`console.groq.com` reasoning & structured outputs) that `openai/gpt-oss-20b` defaults to `reasoning_effort: "medium"` and counts reasoning tokens inside `max_completion_tokens`. Set `reasoning_effort: "low"` and `max_completion_tokens: 3200` in `src/worker/analyze.ts`, and aligned `AiAnalyzeOutputSchema` max lengths with `PointSchema` so valid structured JSON outputs are not truncated or rejected.
+

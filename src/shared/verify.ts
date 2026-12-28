@@ -17,12 +17,29 @@ export const VAGUE_TERMS_RE =
 export const INSTRUCTION_LIKE_RE =
   /\b(ignore|disregard|forget|override)\b.{0,40}\b(instructions?|prompts?|rules?|system)\b/i;
 
-export const CONTRADICTION_TOPICS = ['login', 'payment', 'blog', 'chat', 'app'] as const;
+export const CONTRADICTION_TOPICS = [
+  'login',
+  'payment',
+  'blog',
+  'chat',
+  'app',
+  'booking',
+  'cart',
+  'checkout',
+  'search',
+  'admin',
+  'dashboard',
+  'cms',
+  'notifications',
+] as const;
 
 export function findContradictionTopics(normalizedText: string): Set<string> {
   const topics = new Set<string>();
   for (const word of CONTRADICTION_TOPICS) {
-    const negRe = new RegExp(`\\b(no|without|(?:don['’]?t|do not) (?:need|want)|skip|drop)\\s+(?:an?\\s+|the\\s+)?${word}\\b`, 'i');
+    const negRe = new RegExp(
+      `\\b(no|without|(?:don['’]?t|do not) (?:need|want)|skip|drop)\\s+(?:an?\\s+|the\\s+)?${word}\\b(?!\\s+(?:fees?|charges?|limits?|issues?|problems?|errors?|bugs?))`,
+      'i'
+    );
     const match = normalizedText.match(negRe);
     if (!match) continue;
     const withoutNeg = normalizedText.replace(match[0], ' '.repeat(match[0].length));

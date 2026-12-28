@@ -29,7 +29,7 @@ import {
 
 const TOTAL_GROQ_BUDGET_MS = 17_000;
 const PER_ATTEMPT_MAX_MS = 9_500;
-const MAX_COMPLETION_TOKENS = 1800;
+const MAX_COMPLETION_TOKENS = 3200;
 
 async function callGroqJson(
   apiKey: string,
@@ -55,6 +55,7 @@ async function callGroqJson(
         body: JSON.stringify({
           model: GROQ_MODEL,
           temperature: 0,
+          reasoning_effort: 'low',
           max_completion_tokens: MAX_COMPLETION_TOKENS,
           messages: [
             { role: 'system', content: systemPrompt },

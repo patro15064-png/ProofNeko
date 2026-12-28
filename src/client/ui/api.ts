@@ -11,11 +11,11 @@ const API_TIMEOUT_MS = 20_000;
 
 export type AnalyzeApiResult =
   | { ok: true; points: Point[]; engine: 'ai' | 'rules' }
-  | { ok: false; error: ApiErrorCode | 'network' | 'timeout' };
+  | { ok: false; error: ApiErrorCode | 'network' | 'timeout' | 'verification_needed' };
 
 export type ReplyApiResult =
   | { ok: true; updates: Array<{ id: string; answer: string; quote: string }> }
-  | { ok: false; error: ApiErrorCode | 'network' | 'timeout' };
+  | { ok: false; error: ApiErrorCode | 'network' | 'timeout' | 'verification_needed' };
 
 export async function callAnalyzeApi(
   text: string,
@@ -31,6 +31,9 @@ export async function callAnalyzeApi(
       body: JSON.stringify({ text, type, turnstileToken }),
       signal: controller.signal,
     });
+    if (res.status === 403) {
+      return { ok: false, error: 'verification_needed' };
+    }
     const raw: unknown = await res.json().catch(() => null);
     const parsed = AnalyzeResponseSchema.safeParse(raw);
     if (!parsed.success) {
@@ -69,6 +72,9 @@ export async function callReplyApi(
       body: JSON.stringify({ text, points, turnstileToken }),
       signal: controller.signal,
     });
+    if (res.status === 403) {
+      return { ok: false, error: 'verification_needed' };
+    }
     const raw: unknown = await res.json().catch(() => null);
     const parsed = ReplyResponseSchema.safeParse(raw);
     if (!parsed.success) {

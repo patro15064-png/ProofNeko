@@ -23,6 +23,20 @@ declare global {
 let activeAudioUrl: string | null = null;
 let activeRecognition: SpeechRecognitionLike | null = null;
 
+const AUDIO_EXT_RE = /\.(mp3|wav|m4a|aac|ogg|opus|flac|weba|webm)$/i;
+const TEXT_EXT_RE = /\.(txt|md|markdown|eml|csv|tsv|json|log|rtf)$/i;
+
+function looksBinary(text: string): boolean {
+  if (text.includes('\u0000')) return true;
+  let ctrl = 0;
+  const sampleLen = Math.min(text.length, 4000);
+  for (let i = 0; i < sampleLen; i++) {
+    const code = text.charCodeAt(i);
+    if ((code < 9 || (code > 13 && code < 32)) && code !== 27) ctrl++;
+  }
+  return sampleLen > 0 && ctrl / sampleLen > 0.05;
+}
+
 export async function extractFileText(file: File): Promise<string> {
   if (file.size > MAX_FILE_BYTES) {
     throw new Error('File is over 8 MB.');
@@ -70,7 +84,15 @@ export async function extractFileText(file: File): Promise<string> {
     return res.value.trim();
   }
 
-  return (await file.text()).trim();
+  if (!TEXT_EXT_RE.test(lowerName) && file.type && !file.type.startsWith('text/')) {
+    throw new Error('Unsupported file type.');
+  }
+
+  const rawText = await file.text();
+  if (looksBinary(rawText)) {
+    throw new Error('Binary file cannot be read as text.');
+  }
+  return rawText.trim();
 }
 
 export async function handleFileUpload(
@@ -85,7 +107,7 @@ export async function handleFileUpload(
       return;
     }
 
-    if (file.type.startsWith('audio/')) {
+    if (file.type.startsWith('audio/') || AUDIO_EXT_RE.test(file.name)) {
       if (audEl) {
         if (activeAudioUrl) URL.revokeObjectURL(activeAudioUrl);
         activeAudioUrl = URL.createObjectURL(file);

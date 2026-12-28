@@ -1,5 +1,6 @@
 import {
   ClientPayloadSchema,
+  MAX_LINK_JSON_BYTES,
   MAX_TEXT_LENGTH,
   ReplyPayloadSchema,
   decodeBase64UrlJson,
@@ -14,6 +15,7 @@ import {
   analyzeWithRules,
   checkRequestProblem,
   domainGaps,
+  extractReplyWithRules,
   makeId,
   makePoint,
   resolveType,
@@ -24,7 +26,11 @@ import { isExactQuote, normalizeForProof, verifyPoints, verifyReplyUpdates } fro
 import { callAnalyzeApi, callReplyApi } from '../ui/api';
 import { askDialog, copyText, downloadText, esc, toast } from '../ui/escape';
 import { isStorageBlocked, loadCases, removeCase, saveCases, upsertCase, wipeAllCases } from '../ui/storage';
-import { getTurnstileToken, mountTurnstile, resetTurnstile } from '../ui/turnstile';
+import {
+  getTurnstileToken,
+  mountTurnstile,
+  resetTurnstile,
+} from '../ui/turnstile';
 import { handleFileUpload, toggleDictation } from '../ui/upload';
 
 type ReviewTab = 'Brief' | 'Checklist' | 'Questions' | 'Client' | 'Compare';
@@ -92,17 +98,18 @@ function buildExportDoc(c: CaseRecord, md: boolean): string {
 }
 
 function makeCase(text: string, type: ProjectType, manual: boolean, engine: 'ai' | 'rules' = 'rules', customPoints?: Point[]): CaseRecord {
-  const concrete = resolveType(text, type);
+  const normalizedText = normalizeForProof(text);
+  const concrete = resolveType(normalizedText, type);
   const points = manual
     ? domainGaps('', concrete)
-    : verifyPoints(customPoints ?? analyzeWithRules(text, concrete), text);
+    : verifyPoints(customPoints ?? analyzeWithRules(normalizedText, concrete), normalizedText);
   return {
     version: 1,
     engine: manual ? 'rules' : engine,
     id: makeId(),
-    title: text.split('\n')[0]?.slice(0, 48) || 'Manual checklist',
+    title: normalizedText.split('\n')[0]?.slice(0, 48) || 'Manual checklist',
     date: new Date().toLocaleDateString(),
-    text,
+    text: normalizedText,
     type: concrete,
     points,
     edited: false,
@@ -113,16 +120,23 @@ function makeCase(text: string, type: ProjectType, manual: boolean, engine: 'ai'
 }
 
 function makeClientPayload(c: CaseRecord): ClientPayload {
-  return {
+  const payload: ClientPayload = {
     case: c.id,
     title: maskContactInfo(c.title).slice(0, 200),
     exp: Date.now() + CLIENT_LINK_TTL_MS,
-    ok: c.points.filter((p) => p.status === 'confirmed').map((p) => maskContactInfo(p.title).slice(0, 300)),
-    added: c.points.filter((p) => p.status === 'added').map((p) => maskContactInfo(p.title).slice(0, 300)),
+    ok: c.points.filter((p) => p.status === 'confirmed').map((p) => maskContactInfo(p.title).slice(0, 300)).slice(0, 50),
+    added: c.points.filter((p) => p.status === 'added').map((p) => maskContactInfo(p.title).slice(0, 300)).slice(0, 50),
     q: sortOpenPoints(c.points)
       .slice(0, 5)
       .map((p) => [p.id, maskContactInfo(p.question).slice(0, 400)]),
   };
+  while (JSON.stringify(payload).length > MAX_LINK_JSON_BYTES && payload.ok.length > 0) {
+    payload.ok.pop();
+  }
+  while (JSON.stringify(payload).length > MAX_LINK_JSON_BYTES && payload.added && payload.added.length > 0) {
+    payload.added.pop();
+  }
+  return payload;
 }
 
 function buildLink(routeName: 'client' | 'reply', obj: unknown): string {
@@ -226,21 +240,23 @@ export function initAppRouter(): void {
   }
 
   function renderHighlightedSource(c: CaseRecord): string {
-    if (!c.text) return 'Manual checklist';
+    const src = normalizeForProof(c.text);
+    if (!src) return 'Manual checklist';
     const marks: Array<{ start: number; end: number; point: Point }> = [];
     for (const p of c.points) {
-      for (const quote of p.quotes) {
+      for (const rawQuote of p.quotes) {
+        const quote = normalizeForProof(rawQuote).trim();
         if (!quote) continue;
-        const i = c.text.indexOf(quote);
+        const i = src.indexOf(quote);
         if (i > -1) marks.push({ start: i, end: i + quote.length, point: p });
       }
     }
-    const cuts = [...new Set([0, c.text.length, ...marks.flatMap((m) => [m.start, m.end])])].sort((a, b) => a - b);
+    const cuts = [...new Set([0, src.length, ...marks.flatMap((m) => [m.start, m.end])])].sort((a, b) => a - b);
     const out: string[] = [];
     for (let i = 0; i < cuts.length - 1; i++) {
       const a = cuts[i];
       const b = cuts[i + 1];
-      const seg = esc(c.text.slice(a, b));
+      const seg = esc(src.slice(a, b));
       const match = marks
         .filter((m) => m.start <= a && m.end > a)
         .sort((x, y) => x.end - x.start - (y.end - y.start))[0];
@@ -343,9 +359,12 @@ export function initAppRouter(): void {
             }
             ${
               c.reply.approve
-                ? `<p>This reply claims approval on ${esc(c.reply.at)}. (Client reply, not identity verified.)</p><button type="button" data-a="approve">Record approval</button>`
+                ? `<p>This reply claims approval on ${esc(c.reply.at)}. (Client reply, not identity verified.)</p><button type="button" data-a="approve-reply">Record approval</button>`
                 : ''
             }
+            <div class="acts" style="margin-top:10px">
+              <button type="button" data-a="dismiss-reply">Dismiss reply</button>
+            </div>
           </div>`
         : '';
 
@@ -370,17 +389,22 @@ export function initAppRouter(): void {
     }
 
     if (tab === 'Compare') {
-      body = c.before
-        ? `<div class="card"><h3>Before and after</h3>${
-            c.points
-              .map((p) => {
-                const o = c.before?.find((x) => x.id === p.id);
-                if (o && o.status === p.status && o.answer === p.answer && o.title === p.title) return '';
-                return `<p><b>${esc(p.title)}</b><br>${o ? LABEL[o.status] : 'Not listed'} → ${LABEL[p.status]} ${esc(p.answer)}</p>`;
-              })
-              .join('') || '<p>No changes yet.</p>'
-          }</div>`
-        : '<div class="card"><p>No changes yet.</p></div>';
+      if (!c.before) {
+        body = '<div class="card"><p>No changes yet.</p></div>';
+      } else {
+        const changedHtml = c.points
+          .map((p) => {
+            const o = c.before?.find((x) => x.id === p.id);
+            if (o && o.status === p.status && o.answer === p.answer && o.title === p.title) return '';
+            return `<p><b>${esc(p.title)}</b><br>${o ? LABEL[o.status] : 'Not listed'} → ${LABEL[p.status]} ${esc(p.answer)}</p>`;
+          })
+          .join('');
+        const removedHtml = c.before
+          .filter((o) => !c.points.some((p) => p.id === o.id))
+          .map((o) => `<p><b>${esc(o.title)}</b><br>${LABEL[o.status]} → Removed</p>`)
+          .join('');
+        body = `<div class="card"><h3>Before and after</h3>${changedHtml || removedHtml ? changedHtml + removedHtml : '<p>No changes yet.</p>'}</div>`;
+      }
     }
 
     setHtml(
@@ -503,7 +527,7 @@ export function initAppRouter(): void {
     upsertCase(match);
     cur = match;
     tab = 'Client';
-    window.location.hash = '#/review';
+    window.location.replace('#/review');
   }
 
   function renderPrivacy(): void {
@@ -655,19 +679,20 @@ export function initAppRouter(): void {
         ? 'Rate limit reached — showing Rules only.'
         : res.error === 'timeout'
           ? 'AI timed out (20 s) — showing Rules only.'
-          : 'AI unavailable — showing Rules only.';
+          : res.error === 'verification_needed'
+            ? 'Human verification incomplete — showing Rules only.'
+            : 'AI unavailable — showing Rules only.';
     finish(record, reason);
   }
 
-  async function extractPastedReply(): Promise<void> {
+  async function extractPastedReply(triggerBtn?: HTMLButtonElement): Promise<void> {
     if (!cur) return;
     const rtEl = q<HTMLTextAreaElement>('#rt');
-    const rawReply = (rtEl?.value ?? '').trim();
+    const rawReply = normalizeForProof((rtEl?.value ?? '').trim());
     if (!rawReply) {
       toast('Paste the client’s reply text first.');
       return;
     }
-    const maskedReply = maskContactInfo(rawReply);
     const candidatePoints = sortOpenPoints(cur.points).map((p) => ({
       id: p.id,
       title: maskContactInfo(p.title),
@@ -678,41 +703,64 @@ export function initAppRouter(): void {
       return;
     }
 
-    toast('Checking reply text for verified quotes…');
-    const res = await callReplyApi(maskedReply, candidatePoints, getTurnstileToken());
-    resetTurnstile();
-    if (!res.ok) {
-      toast('Could not extract reply automatically (AI unavailable). Answer open items directly.');
-      return;
+    const maskedReply = maskContactInfo(rawReply);
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = 'Extracting…';
     }
+    try {
+      toast('Checking reply text for verified quotes…');
+      const res = await callReplyApi(maskedReply, candidatePoints, getTurnstileToken());
+      resetTurnstile();
 
-    const validIds = new Set(cur.points.map((p) => p.id));
-    const checked = verifyReplyUpdates(res.updates, rawReply, validIds);
-    // Double-check against normalised reply text
-    const normReply = normalizeForProof(rawReply);
-    const answers = checked.map((u) => ({
-      id: u.id,
-      a: u.answer,
-      quote: u.quote,
-      verified: u.verified && isExactQuote(normReply, u.quote),
-      source: 'paste' as const,
-    }));
+      let rawUpdates: Array<{ id: string; answer: string; quote: string }>;
+      let usedFallback = false;
+      if (res.ok) {
+        rawUpdates = res.updates;
+      } else {
+        usedFallback = true;
+        rawUpdates = extractReplyWithRules(rawReply, candidatePoints);
+      }
 
-    if (answers.length === 0) {
-      toast('No matching answers found in that reply text.');
-      return;
+      const validIds = new Set(cur.points.map((p) => p.id));
+      const checked = verifyReplyUpdates(rawUpdates, rawReply, validIds);
+      const normReply = normalizeForProof(rawReply);
+      const answers = checked.map((u) => ({
+        id: u.id,
+        a: u.answer,
+        quote: u.quote,
+        verified: u.verified && isExactQuote(normReply, u.quote),
+        source: 'paste' as const,
+      }));
+
+      if (answers.length === 0) {
+        toast(
+          usedFallback
+            ? 'Could not extract reply automatically (AI unavailable). Answer open items directly.'
+            : 'No matching answers found in that reply text.'
+        );
+        return;
+      }
+
+      cur.reply = {
+        case: cur.id,
+        answers,
+        name: 'pasted client reply',
+        approve: false,
+        at: new Date().toLocaleString(),
+        source: 'paste',
+      };
+      upsertCase(cur);
+      renderReview();
+      if (usedFallback) {
+        toast('Extracted matching quotes locally (AI unavailable).');
+      }
+    } finally {
+      if (triggerBtn && triggerBtn.isConnected) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = 'Extract answers from reply text';
+      }
     }
-
-    cur.reply = {
-      case: cur.id,
-      answers,
-      name: 'pasted client reply',
-      approve: false,
-      at: new Date().toLocaleString(),
-      source: 'paste',
-    };
-    upsertCase(cur);
-    renderReview();
   }
 
   function handleRoute(): void {
@@ -785,7 +833,9 @@ export function initAppRouter(): void {
   viewEl.addEventListener('change', (e) => {
     const target = e.target as HTMLInputElement;
     if (target.id === 'up' && target.files?.[0]) {
-      void handleFileUpload(target.files[0], q<HTMLTextAreaElement>('#msg'), q('#aud'), updateIntakeStats);
+      const file = target.files[0];
+      target.value = '';
+      void handleFileUpload(file, q<HTMLTextAreaElement>('#msg'), q('#aud'), updateIntakeStats);
     }
     if (target.dataset.act === 'done' && cur) {
       const pointId = target.closest('[data-p]')?.getAttribute('data-p');
@@ -981,7 +1031,7 @@ export function initAppRouter(): void {
     }
     if (a === 'import' && cur) {
       const raw = (q<HTMLTextAreaElement>('#rl')?.value ?? '').trim();
-      const encoded = raw.split('#/reply/')[1];
+      const encoded = (raw.includes('#/reply/') ? raw.split('#/reply/')[1] : raw).trim();
       const payload = encoded ? decodeBase64UrlJson(encoded, ReplyPayloadSchema) : null;
       if (payload && payload.case === cur.id) {
         cur.reply = { ...payload, source: 'link' };
@@ -992,7 +1042,25 @@ export function initAppRouter(): void {
       }
     }
     if (a === 'parse-reply') {
-      void extractPastedReply();
+      void extractPastedReply(btn);
+    }
+    if (a === 'dismiss-reply' && cur) {
+      cur.reply = null;
+      upsertCase(cur);
+      renderReview();
+    }
+    if (a === 'approve-reply' && cur?.reply) {
+      const left = sortOpenPoints(cur.points).length;
+      const ok = await askDialog(
+        left ? `${left} points are still open. Record client reply approval anyway?` : 'Record approval from this client reply?'
+      );
+      if (ok) {
+        const who = cur.reply.name ? `from ${cur.reply.name} — ` : '';
+        cur.approved = `${new Date().toLocaleString()} (${who}client reply, not identity verified)`;
+        cur.reply.approve = false;
+        upsertCase(cur);
+        renderReview();
+      }
     }
     if (a === 'approve' && cur) {
       const left = sortOpenPoints(cur.points).length;
@@ -1006,24 +1074,38 @@ export function initAppRouter(): void {
       }
     }
     if (a === 'again' && cur) {
+      void mountTurnstile('turnstile-box');
       if (!cur.edited || (await askDialog('Re-analysing replaces your edits. Continue?'))) {
         const concrete = cur.type;
         const text = cur.text;
-        const apiRes = await callAnalyzeApi(maskContactInfo(text), concrete, getTurnstileToken());
-        resetTurnstile();
-        if (apiRes.ok) {
-          cur.points = verifyPoints(apiRes.points, text);
-          cur.engine = apiRes.engine;
-        } else {
-          cur.points = analyzeWithRules(text, concrete);
-          cur.engine = 'rules';
-          toast('AI unavailable — re-analysed with Rules only.');
+        btn.disabled = true;
+        btn.textContent = 'Re-analysing…';
+        try {
+          const apiRes = await callAnalyzeApi(maskContactInfo(text), concrete, getTurnstileToken());
+          resetTurnstile();
+          if (apiRes.ok) {
+            cur.points = verifyPoints(apiRes.points, text);
+            cur.engine = apiRes.engine;
+          } else {
+            cur.points = analyzeWithRules(text, concrete);
+            cur.engine = 'rules';
+            toast(
+              apiRes.error === 'verification_needed'
+                ? 'Verification incomplete — re-analysed with Rules only.'
+                : 'AI unavailable — re-analysed with Rules only.'
+            );
+          }
+          cur.edited = false;
+          cur.approved = '';
+          cur.before = null;
+          upsertCase(cur);
+          renderReview();
+        } finally {
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.textContent = 'Re-analyse';
+          }
         }
-        cur.edited = false;
-        cur.approved = '';
-        cur.before = null;
-        upsertCase(cur);
-        renderReview();
       }
     }
     if (a === 'txt' && cur) downloadText('brief.txt', buildExportDoc(cur, false));

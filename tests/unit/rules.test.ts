@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   analyzeWithRules,
   checkRequestProblem,
+  extractReplyWithRules,
   mergeAndVerifyPoints,
   resolveType,
   sortOpenPoints,
@@ -103,5 +104,48 @@ describe('rules.ts — fixtures, domains, and invariants', () => {
     expect(hallucinated?.status).toBe('unclear');
     const contact = merged.find((p) => p.title === 'Contact page');
     expect(contact?.status).toBe('confirmed');
+  });
+
+  it('confirms concrete sub-clauses even when a sentence has a vague word, without confirming optional items', () => {
+    const text = 'Build a simple website with a product catalog, Stripe checkout, and maybe a blog if possible.';
+    const points = analyzeWithRules(text, 'Website');
+    const confirmedTitles = points.filter((p) => p.status === 'confirmed').map((p) => p.title.toLowerCase());
+    expect(confirmedTitles.some((t) => t.includes('product catalog'))).toBe(true);
+    expect(confirmedTitles.some((t) => t.includes('stripe checkout'))).toBe(true);
+    expect(confirmedTitles.some((t) => t.includes('blog'))).toBe(false);
+    expect(points.some((p) => p.status === 'unclear' && p.title === 'Optional or required')).toBe(true);
+  });
+
+  it('handles bulleted lists and WhatsApp-style chat prefixes', () => {
+    const text = [
+      '28/12/2026, 10:02 am - Sarah: Hi',
+      '28/12/2026, 10:03 am - Sarah: We need an e-commerce store:',
+      '- Product catalog with filters',
+      '- Stripe checkout integration',
+    ].join('\n');
+    expect(checkRequestProblem(text)).toBe('');
+    const points = analyzeWithRules(text, 'Website');
+    const confirmedTitles = points.filter((p) => p.status === 'confirmed').map((p) => p.title.toLowerCase());
+    expect(confirmedTitles.some((t) => t.includes('product catalog'))).toBe(true);
+    expect(confirmedTitles.some((t) => t.includes('stripe checkout'))).toBe(true);
+  });
+
+  it('does not treat "no checkout fees" as a checkout contradiction', () => {
+    const text = 'Build a website with Stripe checkout and no checkout fees for customers.';
+    const points = analyzeWithRules(text, 'Website');
+    expect(points.some((p) => p.title.includes('Contradiction about checkout'))).toBe(false);
+  });
+
+  it('extracts verbatim-verified answers locally when AI reply extraction is unavailable', () => {
+    const open = [
+      { id: 'd1', title: 'Deadline', question: 'What date do you need it by' },
+      { id: 'h1', title: 'Hosting and domain', question: 'Do you already have a domain and hosting' },
+    ];
+    const reply = 'We need it live by 2027-02-15. Yes, we already have a domain and hosting on Cloudflare.';
+    const updates = extractReplyWithRules(reply, open);
+    expect(updates.length).toBe(2);
+    for (const u of updates) {
+      expect(reply.includes(u.quote)).toBe(true);
+    }
   });
 });

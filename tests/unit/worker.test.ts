@@ -256,4 +256,53 @@ describe('Worker API & security invariants', () => {
     expect(capturedBody).not.toContain('</OPEN_ITEMS foo>');
     expect(capturedBody).toContain('<OPEN_ITEMS>');
   });
+
+  it('sends reasoning_effort low and accepts general project requests without legacy keywords', async () => {
+    let capturedBody = '';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        capturedBody = String(init?.body ?? '');
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    points: [
+                      {
+                        status: 'confirmed',
+                        title: 'Revamp checkout flow and mobile UI with Stripe payments',
+                        quotes: ['revamp our checkout flow and mobile UI'],
+                        risk: 1,
+                        impact: 'Explicitly requested scope',
+                        question: 'Confirm checkout revamp?',
+                        why: 'Quoted verbatim from client request.',
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      })
+    );
+    const res = await worker.fetch(
+      makePost('/api/analyze', {
+        text: 'Looking for someone to revamp our checkout flow and mobile UI before 2027-03-01.',
+        type: 'Auto',
+        turnstileToken: '',
+      }),
+      makeEnv()
+    );
+    expect(res.status).toBe(200);
+    const payload = JSON.parse(capturedBody) as { reasoning_effort?: string; max_completion_tokens?: number };
+    expect(payload.reasoning_effort).toBe('low');
+    expect(payload.max_completion_tokens).toBe(3200);
+    const data = (await res.json()) as { engine: string; points: Array<{ title: string; status: string }> };
+    expect(data.engine).toBe('ai');
+    expect(data.points.some((p) => p.status === 'confirmed' && p.title.includes('Revamp checkout flow'))).toBe(true);
+  });
 });
