@@ -48,12 +48,24 @@ const RISK: Record<Point['risk'], string> = {
   1: 'Low',
 };
 
+const PROJECT_TYPES: ReadonlyArray<{ id: ProjectType; label: string }> = [
+  { id: 'Auto', label: 'Auto' },
+  { id: 'Website', label: 'Website' },
+  { id: 'App', label: 'App' },
+  { id: 'Design', label: 'Design' },
+  { id: 'Software', label: 'Software / API' },
+  { id: 'Media', label: 'Video / Content' },
+  { id: 'Physical', label: 'Physical / Build' },
+  { id: 'Event', label: 'Event / Service' },
+  { id: 'General', label: 'General' },
+];
+
 const CLIENT_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 let cur: CaseRecord | null = null;
 let tab: ReviewTab = 'Brief';
 let formal = false;
-let top5 = true;
+let top5 = false;
 let scanTimer: number | undefined;
 let selectedType: ProjectType = 'Auto';
 let analysisRunSeq = 0;
@@ -127,7 +139,7 @@ function makeClientPayload(c: CaseRecord): ClientPayload {
     ok: c.points.filter((p) => p.status === 'confirmed').map((p) => maskContactInfo(p.title).slice(0, 300)).slice(0, 50),
     added: c.points.filter((p) => p.status === 'added').map((p) => maskContactInfo(p.title).slice(0, 300)).slice(0, 50),
     q: sortOpenPoints(c.points)
-      .slice(0, 5)
+      .slice(0, 12)
       .map((p) => [p.id, maskContactInfo(p.question).slice(0, 400)]),
   };
   while (JSON.stringify(payload).length > MAX_LINK_JSON_BYTES && payload.ok.length > 0) {
@@ -186,9 +198,9 @@ export function initAppRouter(): void {
           <p><span id="count">0</span> / 8,000. At least 20 characters.</p>
           <div id="mail" hidden class="warn">This contains an email address or phone number. <button type="button" data-a="mask">Mask it</button></div>
           <p>Project type</p>
-          <div class="tabs">${(['Auto', 'Website', 'App', 'Design'] as const)
-            .map((x) => `<button type="button" data-type="${x}" aria-pressed="${selectedType === x}">${x}</button>`)
-            .join('')}</div>
+          <div class="tabs">${PROJECT_TYPES.map(
+            (x) => `<button type="button" data-type="${x.id}" aria-pressed="${selectedType === x.id}">${x.label}</button>`
+          ).join('')}</div>
           <label class="consent-label"><input type="checkbox" id="ok"> <span>I am 18 or older, have checked this text and removed confidential details. Emails and phone numbers are masked before sending, but names and other details are not caught.</span></label>
           <div id="turnstile-box"></div>
           <p class="small">Text you submit is sent through our server to Groq for AI analysis. If AI is unavailable, times out (20 s) or is rate limited, ProofNeko falls back to local rules in your browser.</p>
@@ -324,12 +336,15 @@ export function initAppRouter(): void {
     }
 
     if (tab === 'Questions') {
+      const totalOpen = openSorted.length;
+      const shownCount = top5 ? Math.min(5, totalOpen) : totalOpen;
       body = `<div class="tabs">
         <button type="button" data-a="casual" aria-pressed="${!formal}">Casual</button>
         <button type="button" data-a="formal" aria-pressed="${formal}">Formal</button>
         <button type="button" data-a="top" aria-pressed="${top5}">Top 5 only</button>
       </div>
-      <textarea id="qs" rows="12">${esc(buildQuestions(c))}</textarea>
+      <p class="small">Showing ${shownCount} of ${totalOpen} open question${totalOpen === 1 ? '' : 's'}.</p>
+      <textarea id="qs" rows="12" placeholder="No open questions left.">${esc(buildQuestions(c))}</textarea>
       <div class="tabs"><button type="button" class="btn go" data-a="copyq">Copy questions</button></div>`;
     }
 
@@ -371,7 +386,7 @@ export function initAppRouter(): void {
       body = `<div class="card">
           <h3>Ask the client</h3>
           <p class="warn">Warning: anyone holding the client link can read its contents, and the link cannot be revoked once sent. Emails and phone numbers are masked in the link payload, but names and other details are not caught.</p>
-          <p class="small">The link carries the brief and top 5 questions, and stops being accepted after 7 days.</p>
+          <p class="small">The link carries the brief and open questions, and stops being accepted after 7 days.</p>
           <div class="tabs">
             <button type="button" class="btn go" data-a="share">Copy client link</button>
             <button type="button" data-a="preview">Preview as client</button>

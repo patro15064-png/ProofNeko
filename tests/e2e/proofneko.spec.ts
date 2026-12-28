@@ -606,6 +606,28 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await expect(page.locator('#title')).toBeVisible();
   });
 
+  test('non-web project ("I need to build a car") uses Physical domain, asks tailored questions, and offers all project types', async ({ page }) => {
+    await page.goto('/#/new');
+    await expect(page.locator('[data-type]')).toHaveCount(9);
+    await page.fill('#msg', 'I need to build a car');
+    await page.check('#ok');
+    await page.getByRole('button', { name: 'Analyse request' }).click();
+
+    await expect(page.locator('.chips')).toContainText('Physical');
+    await expect(page.locator('.pt.confirmed').first()).toContainText('Build a car');
+    await expect(page.locator('#view')).not.toContainText('Hosting and domain');
+    await expect(page.locator('#view')).not.toContainText('Mobile layout');
+    await expect(page.locator('#view')).toContainText('Powertrain and road use');
+
+    // Questions tab shows all open questions (more than 5 when 7+ are needed)
+    await page.getByRole('button', { name: 'Questions', exact: true }).click();
+    const allQs = await page.locator('#qs').inputValue();
+    expect(allQs.split('\n').length).toBeGreaterThan(5);
+    await page.getByRole('button', { name: 'Top 5 only' }).click();
+    const top5Qs = await page.locator('#qs').inputValue();
+    expect(top5Qs.split('\n').length).toBe(5);
+  });
+
   test('Worker API endpoints enforce headers, body cap, origin, and JSON rules', async ({ request, baseURL }) => {
     // Only assert Worker-specific responses when running against Wrangler dev / Worker
     const health = await request.get(`${baseURL}/api/health`);

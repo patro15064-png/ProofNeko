@@ -148,4 +148,39 @@ describe('rules.ts — fixtures, domains, and invariants', () => {
       expect(reply.includes(u.quote)).toBe(true);
     }
   });
+
+  it('handles non-web physical requests like "I need to build a car" without asking Website questions', () => {
+    const text = 'I need to build a car';
+    expect(checkRequestProblem(text)).toBe('');
+    const type = resolveType(text, 'Auto');
+    expect(type).toBe('Physical');
+    const points = analyzeWithRules(text, type);
+    const confirmed = points.find((p) => p.status === 'confirmed');
+    expect(confirmed?.title).toBe('Build a car');
+    const missingTitles = points.filter((p) => p.status === 'missing').map((p) => p.title);
+    expect(missingTitles).not.toContain('Hosting and domain');
+    expect(missingTitles).not.toContain('Mobile layout');
+    expect(missingTitles).not.toContain('Pages and features');
+    expect(missingTitles).not.toContain('Content owner');
+    expect(missingTitles).toContain('Powertrain and road use');
+    expect(missingTitles).toContain('Parts and materials sourcing');
+    expect(missingTitles.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('asks only 2 questions when a detailed brief already answers the rest', () => {
+    const text =
+      'Build a website with Home, About, Contact, and Pricing pages, responsive on mobile and desktop, hosted on Cloudflare Pages, with our team providing all copy and images by 2027-02-15.';
+    const type = resolveType(text, 'Auto');
+    expect(type).toBe('Website');
+    const open = sortOpenPoints(analyzeWithRules(text, type));
+    // Only Definition of done (or similar truly unstated gap) remains, not all 7 boilerplate items
+    expect(open.length).toBeLessThanOrEqual(2);
+  });
+
+  it('detects Event, Media, Software, and General domains accurately', () => {
+    expect(resolveType('Plan a 200-person tech conference in March.', 'Auto')).toBe('Event');
+    expect(resolveType('Edit a 5-minute YouTube promo video with subtitles.', 'Auto')).toBe('Media');
+    expect(resolveType('Develop a Python webhook integration and PostgreSQL pipeline.', 'Auto')).toBe('Software');
+    expect(resolveType('Prepare a market feasibility consulting report for our retail launch.', 'Auto')).toBe('General');
+  });
 });

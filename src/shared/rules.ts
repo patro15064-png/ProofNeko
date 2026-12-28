@@ -27,7 +27,7 @@ const VAGUE_PATTERNS: ReadonlyArray<[RegExp, string, Risk, string, string]> = [
     'Visual style',
     2,
     'A design revision may be needed',
-    'Can you share an example of the look you want',
+    'Can you share an example of the look or style you want',
   ],
   [
     /\b(quickly|soon|asap|urgent(?:ly)?|fast|immediately|in no time|shortly|next few days)\b/gi,
@@ -41,7 +41,7 @@ const VAGUE_PATTERNS: ReadonlyArray<[RegExp, string, Risk, string, string]> = [
     'Size of the work',
     2,
     'Scope can grow without agreement',
-    'Which items must be in the first version',
+    'Which exact items must be in the first version',
   ],
   [
     /\b(cheap|affordable|reasonable|low[- ]cost)\b/gi,
@@ -63,15 +63,15 @@ export const DATE_RE =
   /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}\b|\b\d{1,2}[\/-]\d{1,2}(?:[\/-]\d{2,4})?\b|\b(?:by|before|on|next|this)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\bin \d+ (?:days?|weeks?|months?)\b|\btomorrow\b/gi;
 
 const PROJECT_HINT_RE =
-  /\b(web(?:site|page|app)?|site|app(?:lication)?|page|pages|screen|screens|logo|brand(?:ing| identity)?|design|redesign|revamp|ui|ux|figma|wireframe|mockup|prototype|build|rebuild|make|create|develop|code|implement|integrate|integration|migrat(?:e|ion)|deploy|launch|host(?:ing)?|setup|configure|automat(?:e|ion)|workflow|need|require|looking for|hiring|quote|proposal|scope|brief|project|product|saas|mvp|store|shop|e-?commerce|checkout|cart|payment|stripe|booking|calendar|system|portal|cms|wordpress|shopify|webflow|react|next\.?js|flutter|dashboard|software|admin|crm|poster|flyer|brochure|banner|thumbnail|deck|slides|illustration|packaging|video|animation|portfolio|platform|tool|bot|chatbot|api|backend|frontend|database|server|feature|features|deliverable|deliverables|deadline|budget|client|login|signup|auth|analytics|seo)\b/i;
+  /\b(web(?:site|page|app)?|site|app(?:lication)?|page|pages|screen|screens|logo|brand(?:ing| identity)?|design|redesign|revamp|ui|ux|figma|wireframe|mockup|prototype|build|rebuild|make|create|develop|code|implement|integrate|integration|migrat(?:e|ion)|deploy|launch|host(?:ing)?|setup|configure|automat(?:e|ion)|workflow|need|require|looking for|hiring|quote|proposal|scope|brief|project|product|saas|mvp|store|shop|e-?commerce|checkout|cart|payment|stripe|booking|calendar|system|portal|cms|wordpress|shopify|webflow|react|next\.?js|flutter|dashboard|software|admin|crm|poster|flyer|brochure|banner|thumbnail|deck|slides|illustration|packaging|video|animation|portfolio|platform|tool|bot|chatbot|api|backend|frontend|database|server|feature|features|deliverable|deliverables|deadline|budget|client|login|signup|auth|analytics|seo|car|vehicle|hardware|robot|drone|furniture|house|room|event|conference|wedding|workshop|campaign|marketing|podcast|course|book|research|audit|consult(?:ing)?|custom)\b/i;
 
 const OPTIONAL_MARKER_RE = /\b(maybe|might|possibly|probably|not sure|if possible|perhaps|optional(?:ly)?|or maybe|could also)\b/i;
 
 const REQUIREMENT_VERB_RE =
-  /\b(need|want|should|must|require|requires|please|can you|could you|build|make|create|design|redesign|revamp|develop|add|include|includes|have|with|provide|will|allow|allows|show|shows|support|supports|integrate|migrate|deploy|launch|host|hosted|deliver|deliverables?|use|using|looking for|hiring|budget|deadline|target)\b/i;
+  /\b(need|want|should|must|require|requires|please|can you|could you|build|make|create|design|redesign|revamp|develop|add|include|includes|have|with|provide|will|allow|allows|show|shows|support|supports|integrate|migrate|deploy|launch|host|hosted|deliver|deliverables?|use|using|looking for|hiring|budget|deadline|target|organize|organise|plan|shoot|edit|write|manufacture|assemble)\b/i;
 
 const CONCRETE_DELIVERABLE_NOUN_RE =
-  /\b(web ?site|web ?app|landing page|mobile app|android app|ios app|e-?commerce|store|shop|portal|dashboard|cms|crm|api|chatbot|logo|poster|flyer|brochure|banner|thumbnail|prototype|wireframe|mockup|branding|pitch deck)\b/i;
+  /\b(web ?site|web ?app|landing page|mobile app|android app|ios app|e-?commerce|store|shop|portal|dashboard|cms|crm|api|chatbot|logo|poster|flyer|brochure|banner|thumbnail|prototype|wireframe|mockup|branding|pitch deck|car|vehicle|robot|drone|furniture|video|podcast|event|conference|wedding|workshop)\b/i;
 
 interface GapDef {
   title: string;
@@ -89,7 +89,7 @@ const G = (title: string, re: RegExp, risk: Risk, impact: string, question: stri
   question,
 });
 
-const COMMON_GAPS: GapDef[] = [
+const SHARED_CORE_GAPS: GapDef[] = [
   G(
     'Deadline',
     new RegExp(DATE_RE.source + '|\\b(quickly|soon|asap|urgent)', 'i'),
@@ -99,17 +99,10 @@ const COMMON_GAPS: GapDef[] = [
   ),
   G(
     'Definition of done',
-    /\b(done when|acceptance|sign[- ]?off|approve|approved|finished when|success|criteria|milestone|handoff)/i,
+    /\b(done when|acceptance|sign[- ]?off|approve|approved|finished when|success|criteria|milestone|handoff|inspection|tested)/i,
     2,
     'Nobody can tell when the work is finished',
     'How will we know the work is finished'
-  ),
-  G(
-    'Content owner',
-    /\b(content|copy|photos?|images?|assets?|illustrations?|videos?|text will|we will (write|provide|send)|provided by)\b/i,
-    3,
-    'Launch may be blocked',
-    'Who provides the text and images'
   ),
   G(
     'Responsibilities',
@@ -119,6 +112,14 @@ const COMMON_GAPS: GapDef[] = [
     'Who is responsible for each part'
   ),
 ];
+
+const DIGITAL_CONTENT_GAP = G(
+  'Content owner',
+  /\b(content|copy|photos?|images?|assets?|illustrations?|videos?|text will|we will (write|provide|send)|provided by)\b/i,
+  3,
+  'Launch may be blocked',
+  'Who provides the text and images'
+);
 
 const DOMAIN_GAPS: Record<ConcreteProjectType, GapDef[]> = {
   Website: [
@@ -143,6 +144,7 @@ const DOMAIN_GAPS: Record<ConcreteProjectType, GapDef[]> = {
       'The site may have nowhere to go live',
       'Do you already have a domain and hosting'
     ),
+    DIGITAL_CONTENT_GAP,
   ],
   App: [
     G(
@@ -173,6 +175,7 @@ const DOMAIN_GAPS: Record<ConcreteProjectType, GapDef[]> = {
       'Data may be lost or exposed',
       'What data must be saved'
     ),
+    DIGITAL_CONTENT_GAP,
   ],
   Design: [
     G(
@@ -203,12 +206,259 @@ const DOMAIN_GAPS: Record<ConcreteProjectType, GapDef[]> = {
       'Changes may never end',
       'How many rounds of changes are included'
     ),
+    DIGITAL_CONTENT_GAP,
+  ],
+  Software: [
+    G(
+      'Inputs and outputs',
+      /\b(endpoint|endpoints|schema|json|csv|webhook|trigger|input|output|payload|commands?|routes?)\b/i,
+      3,
+      'The system behaviour cannot be specified',
+      'What inputs, triggers, and outputs must this system support'
+    ),
+    G(
+      'Tech stack and environment',
+      /\b(python|node|typescript|go|rust|java|aws|cloudflare|docker|linux|postgres|redis|sqlite|mysql|env|server)\b/i,
+      2,
+      'Code may not fit your infrastructure',
+      'Which language, runtime, or hosting environment must it run on'
+    ),
+    G(
+      'Access and credentials',
+      /\b(api key|oauth|token|auth|credentials|permissions|roles|public|private)\b/i,
+      2,
+      'Integration or security setup may stall',
+      'What authentication, permissions, or API credentials are required'
+    ),
+    G(
+      'Error handling and scale',
+      /\b(rate limit|retry|error|logging|volume|requests per|concurrent|sla|uptime)\b/i,
+      2,
+      'Edge cases or load may break it',
+      'What expected traffic volume, retries, or failure handling are needed'
+    ),
+  ],
+  Media: [
+    G(
+      'Duration and quantity',
+      /\b(\d+\s?(?:sec|secs|seconds|min|mins|minutes|hours?|words|episodes|clips|posts))\b/i,
+      3,
+      'Production scope is unknown',
+      'How long or how many pieces do you need'
+    ),
+    G(
+      'Format and resolution',
+      /\b(1080p|4k|mp4|mov|16:9|9:16|vertical|horizontal|youtube|reels|tiktok|instagram|shorts|aspect ratio)\b/i,
+      2,
+      'Deliverables may need re-exporting',
+      'Which platform aspect ratio and file format do you need'
+    ),
+    G(
+      'Raw footage and script',
+      /\b(footage|script|voiceover|music|b-roll|raw files|we will send|provided by)\b/i,
+      3,
+      'Production cannot start without source material',
+      'Are you providing the script, raw footage, or voiceover'
+    ),
+    G(
+      'Revision rounds',
+      /\b(revisions?|rounds?|edits|cuts)\b/i,
+      2,
+      'Edits may keep dragging on',
+      'How many rounds of edits are included'
+    ),
+  ],
+  Physical: [
+    G(
+      'Build type and purpose',
+      /\b(prototype|scale model|rc|full[- ]size|production|restoration|custom|kit|electric|ev|gas|hybrid|indoor|outdoor|commercial|personal)\b/i,
+      3,
+      'The wrong type or scale may be built',
+      'Is this a full-size functional build, prototype, restoration, or model, and what is its intended use'
+    ),
+    G(
+      'Specifications and dimensions',
+      /\b(\d+\s?(?:mm|cm|m|ft|in|kg|lbs|hp|kw|cc|v|w|mph|km\/h)|dimensions?|weight|capacity|range|speed|power|specs|materials?)\b/i,
+      3,
+      'Materials and engineering cannot be estimated',
+      'What exact dimensions, capacity, performance specs, and materials are required'
+    ),
+    G(
+      'Parts and materials sourcing',
+      /\b(parts|materials|components|chassis|donor|supplied|procure|wood|steel|aluminum|carbon|battery|kit provided)\b/i,
+      3,
+      'Costs and lead times are unknown',
+      'Are parts and materials already supplied, or must they be sourced and included'
+    ),
+    G(
+      'Safety and compliance',
+      /\b(street[- ]legal|certified|certification|safety|inspection|standards?|code|permit|warranty|load test)\b/i,
+      2,
+      'The build may fail inspection or be unsafe',
+      'What safety, legal, or inspection standards must the finished build pass'
+    ),
+    G(
+      'Budget range',
+      /\b(\$|usd|eur|inr|rs|£|budget|cost|under \d|around \d)\b/i,
+      2,
+      'Scope and material quality cannot be matched to cost',
+      'What budget range or parts cost ceiling are you working within'
+    ),
+  ],
+  Event: [
+    G(
+      'Guest count and audience',
+      /\b(\d+\s?(?:people|guests|attendees|participants|seats|tickets)|audience|invitees)\b/i,
+      3,
+      'Logistics and capacity cannot be planned',
+      'How many people or guests are expected'
+    ),
+    G(
+      'Venue or location',
+      /\b(venue|location|city|online|virtual|zoom|hall|hotel|outdoor|address)\b/i,
+      3,
+      'Space and AV needs are unknown',
+      'Where will it take place (physical venue or online), and is it booked'
+    ),
+    G(
+      'Schedule and run of show',
+      /\b(schedule|agenda|hours|days|morning|evening|speakers|catering|av|stage)\b/i,
+      2,
+      'Key vendors or timings may be missed',
+      'What schedule, program items, or vendor services must be included'
+    ),
+    G(
+      'Budget range',
+      /\b(\$|usd|eur|inr|rs|£|budget|cost)\b/i,
+      2,
+      'Vendors cannot be shortlisted',
+      'What total budget range is approved'
+    ),
+  ],
+  General: [
+    G(
+      'Exact deliverables',
+      /\b(deliverables?|includes?|consists of|outputs?|scope|tasks?|phases?|milestones?)\b/i,
+      3,
+      'The scope cannot be estimated',
+      'What exact deliverables or outputs do you expect at completion'
+    ),
+    G(
+      'Requirements and specs',
+      /\b(specs?|specifications?|constraints?|requirements?|standards?|size|format|quantity|volume)\b/i,
+      3,
+      'Key requirements may be assumed wrongly',
+      'What specific requirements, constraints, or standards must be met'
+    ),
+    G(
+      'Inputs and materials',
+      /\b(provide|supplied|assets|materials|data|access|documents?|resources)\b/i,
+      2,
+      'Work may stall waiting for inputs',
+      'What materials, access, or information will you provide upfront'
+    ),
+    G(
+      'Budget range',
+      /\b(\$|usd|eur|inr|rs|£|budget|cost)\b/i,
+      2,
+      'Expectations on depth and quality may not match',
+      'What budget range or cost constraints apply'
+    ),
   ],
 };
 
+interface ContextGapRule {
+  trigger: RegExp;
+  covered: RegExp;
+  gap: GapDef;
+}
+
+const CONTEXT_GAPS: ContextGapRule[] = [
+  {
+    trigger: /\b(car|cars|vehicle|truck|motorcycle|bike|ev|buggy|kart)\b/i,
+    covered: /\b(street[- ]legal|off[- ]road|track|race|show|rc|scale|3d|game|model|prototype|ev|electric|hybrid|gas|diesel)\b/i,
+    gap: G(
+      'Powertrain and road use',
+      /a^/,
+      3,
+      'Drivetrain and legal rules depend on intended use',
+      'What drivetrain (electric, hybrid, gas) and type (street-legal, track, off-road, prototype, or scale model) is this'
+    ),
+  },
+  {
+    trigger: /\b(payment|stripe|paypal|checkout|cart|e-?commerce|store|shop|billing|subscription)\b/i,
+    covered: /\b(currency|usd|eur|inr|gbp|tax|vat|gst|shipping|refund|webhook|one[- ]time|recurring)\b/i,
+    gap: G(
+      'Payment and checkout rules',
+      /a^/,
+      2,
+      'Checkout flows fail without tax, currency, and billing rules',
+      'Which currencies, payment methods, and shipping or tax rules must checkout support'
+    ),
+  },
+  {
+    trigger: /\b(login|sign[- ]?in|auth|users?|accounts?|roles?|admin)\b/i,
+    covered: /\b(oauth|google|sso|magic link|email\/password|password|2fa|mfa|rbac|admin|viewer|member)\b/i,
+    gap: G(
+      'User roles and login method',
+      /a^/,
+      2,
+      'Permissions or sign-in method may be built wrong',
+      'Which user roles exist and how should users sign in (email/password, Google/SSO, etc.)'
+    ),
+  },
+  {
+    trigger: /\b(migrat(?:e|ion)|redesign|revamp|rebuild|replace|upgrade)\b/i,
+    covered: /\b(export|import|redirect|keep|preserve|existing data|downtime|backup|current url|current site)\b/i,
+    gap: G(
+      'Existing data and migration',
+      /a^/,
+      3,
+      'Live data, URLs, or history could be lost during cutover',
+      'What existing system, data, or URLs must be migrated or preserved'
+    ),
+  },
+  {
+    trigger: /\b(chatbot|ai|llm|agent|rag|assistant|automation)\b/i,
+    covered: /\b(knowledge base|docs|pdf|fallback|human handoff|accuracy|latency|hallucination|guardrail)\b/i,
+    gap: G(
+      'Data sources and fallback',
+      /a^/,
+      2,
+      'The assistant may answer outside approved sources',
+      'Which data sources should it use and what should happen when it cannot answer'
+    ),
+  },
+];
+
 export function detectDomain(text: string): ConcreteProjectType {
-  if (/\b(app|apps|android|ios|iphone|ipad|mobile application|react native|flutter|apk|ipa|mobile ui)\b/i.test(text)) {
+  if (
+    /\b(car|cars|vehicle|truck|motorcycle|bike|go[- ]?kart|ev build|engine|chassis|robot|drone|hardware|pcb|electronics|3d print|furniture|cabinet|table|house|garage|workshop build|machine|prototype hardware)\b/i.test(
+      text
+    ) &&
+    !/\b(web ?site|web ?app|landing page|mobile app|ios|android|3d model|blender|game)\b/i.test(text)
+  ) {
+    return 'Physical';
+  }
+  if (/\b(event|conference|hackathon|wedding|seminar|meetup|concert|festival|party|gala|workshop)\b/i.test(text)) {
+    return 'Event';
+  }
+  if (
+    /\b(video|animation|reel|youtube|podcast|film|commercial|documentary|voiceover|audio edit|shoot)\b/i.test(text) &&
+    !/\b(web ?site|app|software|platform)\b/i.test(text)
+  ) {
+    return 'Media';
+  }
+  if (/\b(app|apps|android|ios|iphone|ipad|mobile application|react native|flutter|apk|ipa|mobile ui|saas)\b/i.test(text)) {
     return 'App';
+  }
+  if (
+    /\b(api|backend|microservice|webhook|bot|chatbot|scraper|automation|workflow|cli|script|database|pipeline|integration)\b/i.test(
+      text
+    ) &&
+    !/\b(web ?site|landing page|blog|portfolio|e-?commerce|store|shop)\b/i.test(text)
+  ) {
+    return 'Software';
   }
   if (
     /\b(logo|poster|flyer|brochure|design a|banner|thumbnail|brand(?:ing)?|identity|figma|ui\/ux|ux\/ui|mockup|wireframe|prototype|illustration|packaging|pitch deck|slide deck|graphic design)\b/i.test(
@@ -218,7 +468,14 @@ export function detectDomain(text: string): ConcreteProjectType {
   ) {
     return 'Design';
   }
-  return 'Website';
+  if (
+    /\b(web ?site|web ?page|landing page|e-?commerce|store|shop|portal|cms|wordpress|shopify|webflow|blog|portfolio|domain|hosting|seo|html|checkout)\b/i.test(
+      text
+    )
+  ) {
+    return 'Website';
+  }
+  return 'General';
 }
 
 export function resolveType(text: string, type: ProjectType): ConcreteProjectType {
@@ -250,9 +507,25 @@ export function makePoint(
 }
 
 export function domainGaps(text: string, type: ConcreteProjectType): Point[] {
-  return [...DOMAIN_GAPS[type], ...COMMON_GAPS]
+  const candidates: GapDef[] = [...DOMAIN_GAPS[type]];
+  for (const rule of CONTEXT_GAPS) {
+    if (rule.trigger.test(text) && !rule.covered.test(text)) {
+      if (rule.gap.title === 'Powertrain and road use') {
+        const idx = candidates.findIndex((c) => c.title === 'Build type and purpose');
+        if (idx >= 0) candidates.splice(idx, 1);
+      }
+      if (!candidates.some((c) => normKey(c.title) === normKey(rule.gap.title))) {
+        candidates.push(rule.gap);
+      }
+    }
+  }
+  candidates.push(...SHARED_CORE_GAPS);
+
+  const missing = candidates
     .filter((g) => !g.re.test(text))
     .map((g) => makePoint('missing', g.title, [], g.risk, g.impact, g.question, 'The request never says this.'));
+
+  return missing;
 }
 
 export function checkRequestProblem(text: string): string {
@@ -272,7 +545,10 @@ function stripLinePrefix(line: string): { text: string; isBullet: boolean } {
   const before = line;
   const cleaned = line
     .replace(/^\s*>\s*/, '')
-    .replace(/^\s*(?:\[[^\]]*\]|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4},?\s*\d{1,2}:\d{2}\s*(?:am|pm)?\s*-?\s*|\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}\s*-?\s*|\d{1,2}:\d{2}\s*(?:am|pm)?)\s*/i, '')
+    .replace(
+      /^\s*(?:\[[^\]]*\]|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4},?\s*\d{1,2}:\d{2}\s*(?:am|pm)?\s*-?\s*|\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}\s*-?\s*|\d{1,2}:\d{2}\s*(?:am|pm)?)\s*/i,
+      ''
+    )
     .replace(/^\s*(?:[-•*]|\d+[.)])\s*/, '')
     .replace(/^[A-Z][\w .'-]{0,24}(?:\([^)]{1,18}\))?:\s*/, '')
     .trim();
@@ -282,8 +558,8 @@ function stripLinePrefix(line: string): { text: string; isBullet: boolean } {
 
 function formatClauseTitle(clause: string): string {
   const trimmed = clause
-    .replace(/^(we|i)\s+(need|want|require)\s+(you to\s+)?|^(please|can you|could you)\s+/i, '')
-    .replace(/^(a|an|the)\s+/i, '')
+    .replace(/^(?:we|i)\s+(?:need|want|require)\s+(?:(?:you\s+)?to\s+)?|^(?:please|can you|could you)\s+/i, '')
+    .replace(/^(?:a|an|the)\s+/i, '')
     .replace(/[.!?;,]+$/, '')
     .trim();
   if (!trimmed) return '';
@@ -301,8 +577,6 @@ function extractConcreteClauses(sentence: string): string[] {
     const part = rawPart.replace(/[.!?]+$/, '').trim();
     if (!part || part.length < 4) continue;
     if (VAGUE_TERMS_RE.test(part) || OPTIONAL_MARKER_RE.test(part) || INSTRUCTION_LIKE_RE.test(part)) {
-      // If a sub-part mixes optional/vague words with concrete items, never guess — leave it unclear.
-      // Only check if the main noun deliverable itself appears cleanly outside vague words.
       const nounMatch = part.match(CONCRETE_DELIVERABLE_NOUN_RE);
       if (nounMatch && !OPTIONAL_MARKER_RE.test(part) && !VAGUE_TERMS_RE.test(nounMatch[0])) {
         out.push(nounMatch[0]);
@@ -454,7 +728,7 @@ export function analyzeWithRules(text: string, type: ConcreteProjectType): Point
   }
 
   const kinds = [
-    ...new Set((normalizedText.match(/\b(website|app|logo|poster|video)\b/gi) || []).map((x) => x.toLowerCase())),
+    ...new Set((normalizedText.match(/\b(website|app|logo|poster|video|car|event)\b/gi) || []).map((x) => x.toLowerCase())),
   ];
   if (kinds.length > 1) {
     const kindQuotes = kinds.map((k) => normalizedText.match(new RegExp(`\\b${k}\\b`, 'i'))?.[0] ?? k);
@@ -483,14 +757,26 @@ function normKey(s: string): string {
 /**
  * Merge AI-proposed points with deterministic rule points, deduplicating by
  * normalised title and overlapping quotes, then re-running quote verification.
+ * When AI already supplied domain-tailored `missing` questions, rule-side
+ * boilerplate `missing` gaps are not blindly stacked on top, while rule-side
+ * safety warnings (contradictions, dates, vague words, injections) are preserved.
  */
 export function mergeAndVerifyPoints(aiPoints: Point[], rulePoints: Point[], requestText: string): Point[] {
   const verifiedAi = verifyPoints(aiPoints, requestText);
   const verifiedRules = verifyPoints(rulePoints, requestText);
+  const aiHasMissing = verifiedAi.some((p) => p.status === 'missing');
   const merged: Point[] = [];
   const seenKeys = new Set<string>();
 
-  for (const p of [...verifiedAi, ...verifiedRules]) {
+  for (const p of verifiedAi) {
+    const key = `${p.status}:${normKey(p.title)}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    merged.push(p);
+  }
+
+  for (const p of verifiedRules) {
+    if (aiHasMissing && p.status === 'missing') continue;
     const key = `${p.status}:${normKey(p.title)}`;
     const looseKey = normKey(p.title);
     if (seenKeys.has(key) || (p.status === 'missing' && seenKeys.has(`missing:${looseKey}`))) {

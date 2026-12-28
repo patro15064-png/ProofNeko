@@ -8,10 +8,29 @@ export const MAX_LINK_JSON_BYTES = 24 * 1024;
 export const PointStatusSchema = z.enum(['confirmed', 'unclear', 'missing', 'added']);
 export type PointStatus = z.infer<typeof PointStatusSchema>;
 
-export const ProjectTypeSchema = z.enum(['Auto', 'Website', 'App', 'Design']);
+export const ProjectTypeSchema = z.enum([
+  'Auto',
+  'Website',
+  'App',
+  'Design',
+  'Software',
+  'Media',
+  'Physical',
+  'Event',
+  'General',
+]);
 export type ProjectType = z.infer<typeof ProjectTypeSchema>;
 
-export const ConcreteProjectTypeSchema = z.enum(['Website', 'App', 'Design']);
+export const ConcreteProjectTypeSchema = z.enum([
+  'Website',
+  'App',
+  'Design',
+  'Software',
+  'Media',
+  'Physical',
+  'Event',
+  'General',
+]);
 export type ConcreteProjectType = z.infer<typeof ConcreteProjectTypeSchema>;
 
 export const EngineSchema = z.enum(['ai', 'rules']);
