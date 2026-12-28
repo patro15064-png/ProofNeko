@@ -31,7 +31,13 @@ import {
   mountTurnstile,
   resetTurnstile,
 } from '../ui/turnstile';
-import { handleFileUpload, toggleDictation } from '../ui/upload';
+import {
+  handleFileUpload,
+  openCameraCapture,
+  stopSpeaking,
+  toggleDictation,
+  toggleSpeakText,
+} from '../ui/upload';
 
 type ReviewTab = 'Brief' | 'Checklist' | 'Questions' | 'Client' | 'Compare';
 
@@ -189,8 +195,10 @@ export function initAppRouter(): void {
         ${storageNoticeHtml()}
         <div class="card">
           <div class="tabs">
-            <label class="btn upload-btn">Upload text, PDF, Word or audio<input type="file" id="up" accept=".txt,.md,.eml,.csv,.pdf,.docx,audio/*" hidden></label>
+            <label class="btn upload-btn">Upload text, PDF, Word, photo or audio<input type="file" id="up" accept=".txt,.md,.eml,.csv,.pdf,.docx,audio/*,image/*" hidden></label>
+            <button type="button" data-a="camera">📷 Camera</button>
             <button type="button" data-a="voice">🎤 Dictate</button>
+            <button type="button" data-a="speak-new">🔊 Read text</button>
           </div>
           <div id="aud"></div>
           <label for="msg">Paste a message, email or whole chat thread</label>
@@ -345,7 +353,7 @@ export function initAppRouter(): void {
       </div>
       <p class="small">Showing ${shownCount} of ${totalOpen} open question${totalOpen === 1 ? '' : 's'}.</p>
       <textarea id="qs" rows="12" placeholder="No open questions left.">${esc(buildQuestions(c))}</textarea>
-      <div class="tabs"><button type="button" class="btn go" data-a="copyq">Copy questions</button></div>`;
+      <div class="tabs"><button type="button" class="btn go" data-a="copyq">Copy questions</button><button type="button" data-a="speak-questions">🔊 Read questions</button></div>`;
     }
 
     if (tab === 'Client') {
@@ -481,6 +489,7 @@ export function initAppRouter(): void {
       </div>
       <div id="turnstile-box"></div>
       <div class="tabs">
+        <button type="button" data-a="speak-review">🔊 Read brief</button>
         <button type="button" data-a="txt">Export text</button>
         <button type="button" data-a="md">Export Markdown</button>
         <button type="button" data-a="print">Save as PDF</button>
@@ -521,7 +530,7 @@ export function initAppRouter(): void {
           ${payload.q.map((x) => `<label>${esc(x[1])}?<textarea rows="2" data-ans="${esc(x[0])}"></textarea></label>`).join('')}
           <label>Your name<textarea rows="1" id="who" maxlength="120"></textarea></label>
           <label class="consent-label"><input type="checkbox" id="appr"> <span>I approve this scope (a record, not a legal signature)</span></label>
-          <div class="tabs"><button type="button" class="btn go" data-a="reply" data-case="${esc(payload.case)}">Copy reply link</button></div>
+          <div class="tabs"><button type="button" class="btn go" data-a="reply" data-case="${esc(payload.case)}">Copy reply link</button><button type="button" data-a="speak-client">🔊 Read questions</button></div>
           <p class="small">Send the copied link back to the person who asked. Anyone holding the reply link can read it.</p>
         </div>
       </div>`
@@ -552,7 +561,7 @@ export function initAppRouter(): void {
         <h1>Privacy</h1>
         <p>ProofNeko is for people aged 18 or over. There are no accounts, ads, analytics, or third-party fonts.</p>
         <p class="small"><strong>Saved cases:</strong> Case files stay in this browser’s local storage under key <code>pn2</code>. Clicking “Delete all” removes every stored case.</p>
-        <p class="small"><strong>AI analysis &amp; dictation:</strong> When you analyse a request, paste a client reply, or use audio transcription, the masked text or recorded voice clip is processed by Cloudflare Workers AI by default (or Groq when configured on the server). Emails and phone numbers are masked in the browser before sending, but names, addresses, and other personal details are not automatically caught — remove confidential details before submitting. Requests, replies, and audio are never logged or stored by our server. If AI is unavailable, local rules run in your browser instead.</p>
+        <p class="small"><strong>AI analysis, camera &amp; dictation:</strong> When you analyse a request, paste a client reply, snap/upload a photo for text reading, or use audio transcription, the masked text, photo, or recorded voice clip is processed by Cloudflare Workers AI by default (or Groq when configured on the server). Emails and phone numbers are masked in the browser before sending, but names, addresses, and other personal details are not automatically caught — remove confidential details before submitting. Requests, replies, photos, and audio are never logged or stored by our server. If AI is unavailable, local rules run in your browser instead.</p>
         <p class="small"><strong>Landing word scan:</strong> The preview scan on the landing page stays strictly local in your browser and never sends text to any server.</p>
         <p class="small"><strong>Client and reply links:</strong> Links carry the brief data inside the URL itself, so anyone holding a link can read it and it cannot be revoked or deleted once shared. Replies are labelled “Client reply, not identity verified”.</p>
         <p class="small"><strong>Files &amp; dictation:</strong> TXT, PDF, and DOCX files are read locally in your browser with PDF evaluation disabled. Dictation uses your browser’s speech recognition service, which may process audio online.</p>
@@ -779,6 +788,7 @@ export function initAppRouter(): void {
   }
 
   function handleRoute(): void {
+    stopSpeaking();
     analysisRunSeq++;
     window.clearInterval(scanTimer);
     const h = window.location.hash;
@@ -986,7 +996,29 @@ export function initAppRouter(): void {
       window.clearInterval(scanTimer);
       renderNew();
     }
-    if (a === 'voice') toggleDictation(btn, q<HTMLTextAreaElement>('#msg'), updateIntakeStats);
+    if (a === 'voice') toggleDictation(btn, q<HTMLTextAreaElement>('#msg'), updateIntakeStats, q('#aud'));
+    if (a === 'camera') {
+      void openCameraCapture(q<HTMLTextAreaElement>('#msg'), q('#aud'), updateIntakeStats, () => {
+        q<HTMLInputElement>('#up')?.click();
+      });
+    }
+    if (a === 'speak-new') {
+      toggleSpeakText(btn, q<HTMLTextAreaElement>('#msg')?.value ?? '', '🔊 Read text');
+    }
+    if (a === 'speak-questions') {
+      toggleSpeakText(btn, q<HTMLTextAreaElement>('#qs')?.value ?? '', '🔊 Read questions');
+    }
+    if (a === 'speak-review' && cur) {
+      const qs = buildQuestions(cur);
+      const summary = `${cur.title}. ${countByStatus(cur, 'confirmed')} confirmed, ${countByStatus(cur, 'unclear')} unclear, ${countByStatus(cur, 'missing')} missing. ${qs ? 'Open questions: ' + qs : 'No open questions.'}`;
+      toggleSpeakText(btn, summary, '🔊 Read brief');
+    }
+    if (a === 'speak-client') {
+      const labels = [...viewEl.querySelectorAll('label')]
+        .map((l) => l.childNodes[0]?.textContent?.trim() ?? '')
+        .filter((t) => t.endsWith('?'));
+      toggleSpeakText(btn, labels.join(' '), '🔊 Read questions');
+    }
     if (a === 'mask') {
       const msgEl = q<HTMLTextAreaElement>('#msg');
       if (msgEl) {

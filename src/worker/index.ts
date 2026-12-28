@@ -1,4 +1,5 @@
 import { handleAnalyze } from './analyze';
+import { handleOcr } from './ocr';
 import { handleReply } from './reply';
 import { handleTranscribe } from './transcribe';
 import {
@@ -29,7 +30,12 @@ export default {
       );
     }
 
-    if (url.pathname === '/api/analyze' || url.pathname === '/api/reply' || url.pathname === '/api/transcribe') {
+    if (
+      url.pathname === '/api/analyze' ||
+      url.pathname === '/api/reply' ||
+      url.pathname === '/api/transcribe' ||
+      url.pathname === '/api/ocr'
+    ) {
       if (request.method !== 'POST') {
         return jsonResponse({ error: 'bad_input' }, 405);
       }
@@ -50,7 +56,8 @@ export default {
       try {
         if (url.pathname === '/api/analyze') return await handleAnalyze(request, env);
         if (url.pathname === '/api/reply') return await handleReply(request, env);
-        return await handleTranscribe(request, env);
+        if (url.pathname === '/api/transcribe') return await handleTranscribe(request, env);
+        return await handleOcr(request, env);
       } catch {
         return jsonResponse({ error: 'ai_unavailable' }, 503);
       }

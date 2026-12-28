@@ -41,7 +41,7 @@ describe('Worker API & security invariants', () => {
     expect(res.headers.get('Content-Security-Policy')).toContain("script-src 'self' https://challenges.cloudflare.com");
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
     expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
-    expect(res.headers.get('Permissions-Policy')).toBe('microphone=(self), camera=(), geolocation=()');
+    expect(res.headers.get('Permissions-Policy')).toBe('microphone=(self), camera=(self), geolocation=()');
   });
 
   it('rejects cross-origin POSTs and non-JSON content types', async () => {
@@ -362,5 +362,27 @@ describe('Worker API & security invariants', () => {
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ text: 'Build a custom electric car by July 2027.' });
+  });
+
+  it('extracts text from camera/photo images via Workers AI vision on POST /api/ocr', async () => {
+    const aiMock = {
+      run: vi.fn(async () => ({ response: 'Need an e-commerce store with Stripe checkout by 2027-05-01.' })),
+    } as unknown as Ai;
+
+    const res = await worker.fetch(
+      makePost('/api/ocr', {
+        imageDataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/',
+        turnstileToken: '',
+      }),
+      makeEnv({ GROQ_API_KEY: undefined, AI: aiMock })
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ text: 'Need an e-commerce store with Stripe checkout by 2027-05-01.' });
+
+    const badImg = await worker.fetch(
+      makePost('/api/ocr', { imageDataUrl: 'https://evil.example/a.png', turnstileToken: '' }),
+      makeEnv({ GROQ_API_KEY: undefined, AI: aiMock })
+    );
+    expect(badImg.status).toBe(400);
   });
 });

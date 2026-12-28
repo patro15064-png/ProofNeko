@@ -536,10 +536,10 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     });
     await expect(page.locator('#msg')).toHaveValue(/Figma prototype and logo in SVG and PNG formats/);
 
-    // 5. Binary PNG file is rejected cleanly instead of dumping binary garbage
+    // 5. Corrupt/unsupported binary file is rejected cleanly instead of dumping binary garbage
     await page.setInputFiles('#up', {
-      name: 'photo.png',
-      mimeType: 'image/png',
+      name: 'corrupt.bin',
+      mimeType: 'application/octet-stream',
       buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]),
     });
     await expect(page.locator('#toast')).toContainText(/Could not read this file/i);
@@ -701,7 +701,62 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await page.goto('/#/new');
     await page.getByRole('button', { name: /Dictate/ }).click();
     await expect(page.getByRole('button', { name: /Stop dictation/ })).toBeVisible();
+    await expect(page.locator('.mic-meter')).toBeVisible();
     await page.getByRole('button', { name: /Stop dictation/ }).click();
     await expect(page.locator('#msg')).toHaveValue('I need a custom electric car with a safety cage.');
+  });
+
+  test('Camera photo upload OCR and Read-aloud voice playback work cleanly', async ({ page }) => {
+    await page.addInitScript(() => {
+      const spoken: string[] = [];
+      (window as unknown as { __spoken?: string[] }).__spoken = spoken;
+      (window as unknown as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance = class {
+        text: string;
+        lang = 'en-US';
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      };
+      Object.defineProperty(window, 'speechSynthesis', {
+        configurable: true,
+        value: {
+          speaking: false,
+          speak: (u: { text: string; onend?: (() => void) | null }) => {
+            spoken.push(u.text);
+            u.onend?.();
+          },
+          cancel: () => {},
+        },
+      });
+    });
+
+    await page.route('**/api/ocr', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ text: 'Build a custom electric go-kart by 2027-07-01.' }),
+      });
+    });
+
+    // 1x1 valid PNG generated via Buffer
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64'
+    );
+
+    await page.goto('/#/new');
+    await expect(page.getByRole('button', { name: /Camera/ })).toBeVisible();
+    await page.setInputFiles('#up', {
+      name: 'notes.png',
+      mimeType: 'image/png',
+      buffer: tinyPng,
+    });
+    await expect(page.locator('#msg')).toHaveValue('Build a custom electric go-kart by 2027-07-01.');
+
+    await page.getByRole('button', { name: /Read text/ }).click();
+    const spoken = await page.evaluate(() => (window as unknown as { __spoken?: string[] }).__spoken ?? []);
+    expect(spoken[0]).toContain('Build a custom electric go-kart');
   });
 });
