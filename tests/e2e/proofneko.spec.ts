@@ -207,7 +207,7 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
 
     await page.fill('#rt', 'We do not need payment — no billing needed for v1.');
     await page.getByRole('button', { name: 'Extract answers from reply text' }).click();
-    await expect(page.getByText('Client reply, not identity verified')).toBeVisible();
+    await expect(page.getByText('Client reply, not identity verified', { exact: true })).toBeVisible();
     await expect(page.getByText(/Verified quote:/)).toBeVisible();
     await page.getByRole('button', { name: 'Accept' }).click();
 
@@ -316,5 +316,58 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
 
     await expect(page.getByText(/Unmatched quote — cannot be accepted/i)).toBeVisible();
     await expect(page.locator('button[data-accept]')).toHaveCount(0);
+  });
+
+  test('full client link roundtrip masks contacts, imports reply link, and handles bad files (F1, F9, F10)', async ({ page }) => {
+    await page.goto('/#/new');
+    // Oversized / corrupt PDF upload handled gracefully without crashing
+    await page.setInputFiles('#up', {
+      name: 'malicious.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4\nnot really a valid pdf <script>alert(1)</script>'),
+    });
+    await expect(page.locator('#toast')).toContainText(/Could not read this file|No readable text/i);
+
+    // Create sample case and go through client preview -> reply link import
+    await page.goto('/#/sample');
+    await page.getByRole('button', { name: 'Client', exact: true }).click();
+    await page.getByRole('button', { name: 'Preview as client' }).click();
+    await expect(page.getByText(/cannot be revoked/i)).toBeVisible();
+
+    const firstTextarea = page.locator('[data-ans]').first();
+    await firstTextarea.fill('By 2027-02-01, reach me at client@example.com');
+    await page.fill('#who', 'Test Client');
+    await page.check('#appr');
+
+    // Intercept clipboard writeText so we can capture the generated reply link
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (txt: string) => {
+            (window as unknown as { __copiedLink?: string }).__copiedLink = txt;
+          },
+        },
+      });
+    });
+    await page.getByRole('button', { name: 'Copy reply link' }).click();
+    const replyUrl = await page.evaluate(
+      () => (window as unknown as { __copiedLink?: string }).__copiedLink ?? ''
+    );
+    expect(replyUrl).toContain('#/reply/');
+    // Contact email in reply answer must be masked in the encoded payload
+    const replyHash = replyUrl.split('#/reply/')[1];
+    const decoded = JSON.parse(Buffer.from(replyHash.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+    expect(JSON.stringify(decoded)).not.toContain('client@example.com');
+    expect(JSON.stringify(decoded)).toContain('[email]');
+
+    // Import reply link into review screen
+    await page.goto('/#/review');
+    await page.getByRole('button', { name: 'Client', exact: true }).click();
+    await page.fill('#rl', replyUrl);
+    await page.getByRole('button', { name: 'Import reply link' }).click();
+    await expect(page.getByText('Client reply, not identity verified', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Accept' }).click();
+    await expect(page.locator('.chips .added')).toContainText('1 added');
   });
 });

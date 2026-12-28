@@ -44,14 +44,17 @@
 ## Phase 6: Deploy and live QA
 - **Done:** Deployed to Cloudflare Workers at `https://proofneko.patro15064.workers.dev` (Version ID `c3d317f7-ea66-4b2e-8ae5-851928a702a4`, upload 805.64 KiB / gzip 130.38 KiB, startup 42 ms). Ran live signed-out QA (headers, negative API checks, 360/768/1440px routes, keyboard focus, reduced motion, offline sample case, live analysis fallback).
 - **Evidence:**
+  - `npm.cmd run test:unit` -> **55/55 tests passed** (5 files, including Phase 5 regression tests for Turnstile hostname mismatch, fail-closed `RATE_LIMITER`, `<OPEN_ITEMS>` masking & delimiting, and 200-case storage cap).
+  - `tests/e2e/proofneko.spec.ts` -> **8/8 tests passed** (including bad PDF upload, full client-link -> reply-link roundtrip with contact masking, unmatched reply quote rejection, offline `#/sample` with zero `/api/` calls, approval reset, forged link, malformed storage, delete all, reduced motion).
+  - GitHub API confirmed `secret_scanning: enabled` and `secret_scanning_push_protection: enabled` on `patro15064-png/ProofNeko`.
   - Security headers verified on `/` and `/api/health`: strict CSP (`script-src 'self' https://challenges.cloudflare.com`, no `unsafe-inline`/`unsafe-eval` for scripts, `frame-ancestors 'none'`), HSTS, `nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy: microphone=(self), camera=(), geolocation=()`, `X-Frame-Options: DENY`, no permissive CORS.
   - Negative API checks: cross-origin `POST /api/analyze` -> `403` (no CORS); non-JSON -> `415`; 33 KB body -> `413 {"error":"too_long"}`; missing Turnstile secret -> fails closed `403 {"error":"bad_input"}`.
   - Routes `/`, `#/new`, `#/sample`, `#/cases`, `#/privacy`, `#/terms`, `#/does-not-exist`: `overflow360: 0`, `pausePos360: "static"`, `tabletOverflow: 0`, `tabletPausePos: "static"`, `errors: []`.
   - Reduced motion defaults rain button to `Play rain`. Keyboard `Tab` focuses `A` (`ProofNeko`). Offline `#/sample` loads cleanly after initial visit. Live analysis gracefully falls back to `Rules only` (`✓ 1 confirmed`, `＋ 0 added`).
-  - Raw first-visit Playwright navigation timings on mobile (`360px`, cold TLS/network): TTFB `696 ms`, FCP `4640 ms`, LCP `4640 ms`, Load `11333 ms` (Lighthouse mobile score not yet run — deferring formal Lighthouse check until after Suraj adds his extra features and before Phase 7).
+  - Live mobile (`360px`) Playwright timings: cold first-visit TTFB `696 ms`, FCP `4640 ms`, LCP `4640 ms`, Load `11333 ms`; **warm reload TTFB `261 ms`, FCP `596 ms`, Load `926 ms`**. (Formal Lighthouse score deferred until before Phase 7.)
 
 ## Blocked / Pending Suraj
 - `GROQ_API_KEY` (set via `npx wrangler secret put GROQ_API_KEY`; also enable Zero Data Retention in Groq console Data Controls). Without it, live `/api/analyze` fails closed and the client cleanly falls back to `"Rules only"`.
 - `TURNSTILE_SITE_KEY` & `TURNSTILE_SECRET` (optional Turnstile widget setup if Suraj wants live AI enabled with bot protection).
-- GitHub repo settings: secret scanning & push protection (check/confirm in UI); fine-grained token scoped only to `ProofNeko`.
+- Fine-grained GitHub token scoped only to `ProofNeko` (optional; `secret_scanning` and `secret_scanning_push_protection` are already `enabled`).
 - Phase 7 held per Suraj's request until additional features are added.

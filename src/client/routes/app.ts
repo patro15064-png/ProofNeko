@@ -449,7 +449,10 @@ export function initAppRouter(): void {
         <button type="button" data-a="again">Re-analyse</button>
       </div>`
     );
-    void mountTurnstile('turnstile-box');
+    // Keep #/sample completely offline on load; mount Turnstile when Client tab is opened
+    if (tab === 'Client') {
+      void mountTurnstile('turnstile-box');
+    }
   }
 
   function renderClientView(encoded?: string): void {

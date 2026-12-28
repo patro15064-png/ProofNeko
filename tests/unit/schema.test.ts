@@ -73,4 +73,17 @@ describe('schema.ts — safe storage & link validation', () => {
     expect(decodeBase64UrlJson(encodeBase64UrlJson(reply), ReplyPayloadSchema)).toEqual(reply);
     expect(decodeBase64UrlJson(encodeBase64UrlJson({ nope: 1 }), ReplyPayloadSchema)).toBeNull();
   });
+
+  it('caps stored cases at MAX_STORED_CASES (200)', () => {
+    const many = Array.from({ length: 225 }, (_, i) => ({
+      id: `case-${i}`,
+      title: `Case ${i}`,
+      date: '2026-12-28',
+      text: 'Build a website with a contact page.',
+      type: 'Website',
+      points: [],
+    }));
+    const parsed = parseStoredCases(many);
+    expect(parsed).toHaveLength(200);
+  });
 });
