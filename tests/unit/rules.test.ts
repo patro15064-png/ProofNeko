@@ -197,4 +197,17 @@ describe('rules.ts — fixtures, domains, and invariants', () => {
     expect(updates.find((u) => u.id === 'p1')?.quote).toBe('We want an electric track build.');
     expect(updates.find((u) => u.id === 'd1')?.quote).toBe('Target date is 2027-06-10.');
   });
+
+  it('handles general/how-to questions like "how to draw a pig and horse" without rejecting them', () => {
+    const text = 'how to draw a pig and horse';
+    expect(checkRequestProblem(text)).toBe('');
+    const type = resolveType(text, 'Auto');
+    expect(type).toBe('General');
+    const points = analyzeWithRules(text, type);
+    expect(points.some((p) => p.status === 'confirmed' && p.title === 'Draw a pig and horse')).toBe(true);
+    const missingTitles = points.filter((p) => p.status === 'missing').map((p) => p.title);
+    expect(missingTitles).toContain('Art style and medium');
+    expect(missingTitles).toContain('Composition and detail');
+    expect(missingTitles).not.toContain('Budget range');
+  });
 });

@@ -759,4 +759,14 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     const spoken = await page.evaluate(() => (window as unknown as { __spoken?: string[] }).__spoken ?? []);
     expect(spoken[0]).toContain('Build a custom electric go-kart');
   });
+
+  test('general how-to questions like "how to draw a pig and horse" produce a tailored brief', async ({ page }) => {
+    await page.goto('/#/new');
+    await page.fill('#msg', 'how to draw a pig and horse');
+    await page.check('#ok');
+    await page.getByRole('button', { name: 'Analyse request' }).click();
+
+    await expect(page.locator('#title')).toBeVisible();
+    await expect(page.locator('.pt.confirmed').first()).toContainText('Draw a pig and horse');
+  });
 });

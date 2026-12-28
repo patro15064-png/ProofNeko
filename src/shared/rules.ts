@@ -63,15 +63,15 @@ export const DATE_RE =
   /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}\b|\b\d{1,2}[\/-]\d{1,2}(?:[\/-]\d{2,4})?\b|\b(?:by|before|on|next|this)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\bin \d+ (?:days?|weeks?|months?)\b|\btomorrow\b/gi;
 
 const PROJECT_HINT_RE =
-  /\b(web(?:site|page|app)?|site|app(?:lication)?|page|pages|screen|screens|logo|brand(?:ing| identity)?|design|redesign|revamp|ui|ux|figma|wireframe|mockup|prototype|build|rebuild|make|create|develop|code|implement|integrate|integration|migrat(?:e|ion)|deploy|launch|host(?:ing)?|setup|set up|configure|automat(?:e|ion)|workflow|need|require|looking for|hiring|quote|proposal|scope|brief|project|product|saas|mvp|store|shop|e-?commerce|checkout|cart|payment|stripe|booking|calendar|system|portal|cms|wordpress|shopify|webflow|react|next\.?js|flutter|dashboard|software|admin|crm|poster|flyer|brochure|banner|thumbnail|deck|slides|illustration|packaging|video|animation|portfolio|platform|tool|bot|chatbot|api|backend|frontend|database|server|feature|features|deliverable|deliverables|deadline|budget|client|login|signup|auth|analytics|seo|car|vehicle|hardware|robot|drone|furniture|house|room|kitchen|remodel|renovat(?:e|ion)|install(?:ation)?|repair|event|conference|wedding|workshop|campaign|marketing|podcast|course|book|research|audit|consult(?:ing)?|custom|business|startup|studio|sell|open(?:ing)?|plan(?:ning)?|help)\b/i;
+  /\?|\b(how\s+(?:to|do|can|should|would)|what\s+(?:is|are|should|do|does)|can\s+you|could\s+you|help\s+me|teach\s+me|show\s+me|explain|guide|web(?:site|page|app)?|site|app(?:lication)?|page|pages|screen|screens|logo|brand(?:ing| identity)?|design|redesign|revamp|ui|ux|figma|wireframe|mockup|prototype|build|rebuild|make|create|develop|code|implement|integrate|integration|migrat(?:e|ion)|deploy|launch|host(?:ing)?|setup|set up|configure|automat(?:e|ion)|workflow|need|require|looking for|hiring|quote|proposal|scope|brief|project|product|saas|mvp|store|shop|e-?commerce|checkout|cart|payment|stripe|booking|calendar|system|portal|cms|wordpress|shopify|webflow|react|next\.?js|flutter|dashboard|software|admin|crm|poster|flyer|brochure|banner|thumbnail|deck|slides|illustration|packaging|video|animation|portfolio|platform|tool|bot|chatbot|api|backend|frontend|database|server|feature|features|deliverable|deliverables|deadline|budget|client|login|signup|auth|analytics|seo|car|vehicle|hardware|robot|drone|furniture|house|room|kitchen|remodel|renovat(?:e|ion)|install(?:ation)?|repair|event|conference|wedding|workshop|campaign|marketing|podcast|course|book|research|audit|consult(?:ing)?|custom|business|startup|studio|sell|open(?:ing)?|plan(?:ning)?|draw|sketch|paint|illustrate|write|edit|cook|bake|learn|study|prepare|clean|record|film|translate|convert|calculate|compare|review|test|compose|shoot|print|sew|assemble|schedule|manage|help)\b/i;
 
 const OPTIONAL_MARKER_RE = /\b(maybe|might|possibly|probably|not sure|if possible|perhaps|optional(?:ly)?|or maybe|could also)\b/i;
 
 const REQUIREMENT_VERB_RE =
-  /\b(need|want|should|must|require|requires|please|can you|could you|build|make|create|design|redesign|revamp|develop|add|include|includes|have|with|provide|will|allow|allows|show|shows|support|supports|integrate|migrate|deploy|launch|host|hosted|deliver|deliverables?|use|using|looking for|hiring|budget|deadline|target|organize|organise|plan|shoot|edit|write|manufacture|assemble)\b/i;
+  /\b(need|want|should|must|require|requires|please|can you|could you|how to|build|make|create|design|redesign|revamp|develop|add|include|includes|have|with|provide|will|allow|allows|show|shows|support|supports|integrate|migrate|deploy|launch|host|hosted|deliver|deliverables?|use|using|looking for|hiring|budget|deadline|target|organize|organise|plan|shoot|edit|write|draw|sketch|paint|illustrate|manufacture|assemble)\b/i;
 
 const CONCRETE_DELIVERABLE_NOUN_RE =
-  /\b(web ?site|web ?app|landing page|mobile app|android app|ios app|e-?commerce|store|shop|portal|dashboard|cms|crm|api|chatbot|logo|poster|flyer|brochure|banner|thumbnail|prototype|wireframe|mockup|branding|pitch deck|car|vehicle|robot|drone|furniture|video|podcast|event|conference|wedding|workshop)\b/i;
+  /\b(web ?site|web ?app|landing page|mobile app|android app|ios app|e-?commerce|store|shop|portal|dashboard|cms|crm|api|chatbot|logo|poster|flyer|brochure|banner|thumbnail|prototype|wireframe|mockup|branding|pitch deck|car|vehicle|robot|drone|furniture|video|podcast|event|conference|wedding|workshop|drawing|sketch|illustration|painting)\b/i;
 
 interface GapDef {
   title: string;
@@ -429,6 +429,28 @@ const CONTEXT_GAPS: ContextGapRule[] = [
       'Which data sources should it use and what should happen when it cannot answer'
     ),
   },
+  {
+    trigger: /\b(draw|drawing|sketch|paint|painting|illustrate)\b/i,
+    covered: /\b(pencil|ink|digital|watercolor|acrylic|cartoon|realistic|anime|line art|step[- ]by[- ]step|beginner|kids)\b/i,
+    gap: G(
+      'Art style and medium',
+      /a^/,
+      3,
+      'Drawing technique depends on style, medium, and skill level',
+      'What style (realistic, cartoon, step-by-step), medium (pencil, digital, paint), and skill level do you want'
+    ),
+  },
+  {
+    trigger: /\b(draw|drawing|sketch|paint|painting|illustrate)\b/i,
+    covered: /\b(scene|together|separate|side[- ]by[- ]side|portrait|full[- ]body|background|pose)\b/i,
+    gap: G(
+      'Composition and detail',
+      /a^/,
+      2,
+      'Layout changes how subjects are drawn',
+      'Should they be drawn together in one scene or separately, and as full-body or simple outlines'
+    ),
+  },
 ];
 
 export function detectDomain(text: string): ConcreteProjectType {
@@ -507,6 +529,7 @@ export function makePoint(
 }
 
 export function domainGaps(text: string, type: ConcreteProjectType): Point[] {
+  const isHowToQuestion = /^\s*(?:how\s+(?:to|do|can)|what\s+(?:is|are|should)|teach\s+me|explain)\b/i.test(text);
   const candidates: GapDef[] = [...DOMAIN_GAPS[type]];
   for (const rule of CONTEXT_GAPS) {
     if (rule.trigger.test(text) && !rule.covered.test(text)) {
@@ -521,7 +544,17 @@ export function domainGaps(text: string, type: ConcreteProjectType): Point[] {
   }
   candidates.push(...SHARED_CORE_GAPS);
 
-  const missing = candidates
+  const filtered = isHowToQuestion
+    ? candidates.filter(
+        (g) =>
+          g.title !== 'Budget range' &&
+          g.title !== 'Responsibilities' &&
+          g.title !== 'Inputs and materials' &&
+          g.title !== 'Deadline'
+      )
+    : candidates;
+
+  const missing = filtered
     .filter((g) => !g.re.test(text))
     .map((g) => makePoint('missing', g.title, [], g.risk, g.impact, g.question, 'The request never says this.'));
 
@@ -558,7 +591,7 @@ function stripLinePrefix(line: string): { text: string; isBullet: boolean } {
 
 function formatClauseTitle(clause: string): string {
   const trimmed = clause
-    .replace(/^(?:we|i)\s+(?:need|want|require)\s+(?:(?:you\s+)?to\s+)?|^(?:please|can you|could you)\s+/i, '')
+    .replace(/^(?:we|i)\s+(?:need|want|require)\s+(?:(?:you\s+)?to\s+)?|^(?:please|can you|could you|how\s+to)\s+/i, '')
     .replace(/^(?:a|an|the)\s+/i, '')
     .replace(/[.!?;,]+$/, '')
     .trim();
