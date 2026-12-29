@@ -237,6 +237,7 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await expect(page.locator('.chips .confirmed')).toContainText('confirmed');
     await expect(page.locator('.chips .added')).toContainText('added');
     await expect(page.locator('.chips .engine')).toContainText('Rules only');
+    await expect(page.locator('.proof-audit')).toContainText('Proof check: rules engine · quotes still verified locally');
   });
 
   test('rules-only fallback works when network is blocked (F3) and edits never produce Confirmed (F5)', async ({ page }) => {

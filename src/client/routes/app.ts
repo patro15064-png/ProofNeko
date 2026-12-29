@@ -792,7 +792,7 @@ export function initAppRouter(): void {
       </div>
       ${
         c.engine === 'ai'
-          ? `<p class="small proof-audit">Proof check: ${c.proofStats ? c.proofStats.verified : confirmedCount} kept Confirmed · ${c.proofStats ? c.proofStats.downgraded : 0} downgraded to Unclear</p>`
+          ? `<p class="small proof-audit">Proof check: ${c.proofStats ? c.proofStats.verified : confirmedCount} kept Confirmed · ${c.proofStats ? c.proofStats.downgraded : c.points.filter((p) => p.status === 'unclear' && p.why.startsWith('Downgraded:')).length} downgraded to Unclear</p>`
           : '<p class="small proof-audit">Proof check: rules engine · quotes still verified locally</p>'
       }
       ${
