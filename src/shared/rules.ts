@@ -1,6 +1,5 @@
 import type { CaseRecord, ConcreteProjectType, Point, ProjectType, ProofStats, Risk, ScopeChange } from './schema';
 import {
-  CONTRADICTION_TOPICS,
   INSTRUCTION_LIKE_RE,
   VAGUE_TERMS_RE,
   findContradictionTopics,
@@ -66,12 +65,12 @@ export const DATE_RE =
   /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}\b|\b\d{1,2}[\/-]\d{1,2}(?:[\/-]\d{2,4})?\b|\b(?:by|before|on|next|this)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\bin \d+ (?:days?|weeks?|months?)\b|\btomorrow\b/gi;
 
 const PROJECT_HINT_RE =
-  /\?|\b(how\s+(?:to|do|can|should|would)|what\s+(?:is|are|should|do|does)|can\s+you|could\s+you|help\s+me|teach\s+me|show\s+me|explain|guide|web(?:site|page|app)?|site|app(?:lication)?|page|pages|screen|screens|logo|brand(?:ing| identity)?|design|redesign|revamp|ui|ux|figma|wireframe|mockup|prototype|build|rebuild|make|create|develop|code|implement|integrate|integration|migrat(?:e|ion)|deploy|launch|host(?:ing)?|setup|set up|configure|automat(?:e|ion)|workflow|need|require|looking for|hiring|quote|proposal|scope|brief|project|product|saas|mvp|store|shop|e-?commerce|checkout|cart|payment|stripe|booking|calendar|system|portal|cms|wordpress|shopify|webflow|react|next\.?js|flutter|dashboard|software|admin|crm|poster|flyer|brochure|banner|thumbnail|deck|slides|illustration|packaging|video|animation|portfolio|platform|tool|bot|chatbot|api|backend|frontend|database|server|feature|features|deliverable|deliverables|deadline|budget|client|login|signup|auth|analytics|seo|car|vehicle|hardware|robot|drone|furniture|house|room|kitchen|remodel|renovat(?:e|ion)|install(?:ation)?|repair|event|conference|wedding|workshop|campaign|marketing|podcast|course|book|research|audit|consult(?:ing)?|custom|business|startup|studio|sell|open(?:ing)?|plan(?:ning)?|draw|sketch|paint|illustrate|write|edit|cook|bake|learn|study|prepare|clean|record|film|translate|convert|calculate|compare|review|test|compose|shoot|print|sew|assemble|schedule|manage|help)\b/i;
+  /\?|\b(how\s+(?:to|do|can|should|would)|what\s+(?:is|are|should|do|does)|can\s+you|could\s+you|help\s+me|teach\s+me|show\s+me|explain|guide|web(?:site|page|app)?|site|app(?:lication)?|page|pages|screen|screens|logo|brand(?:ing| identity)?|design|redesign|revamp|ui|ux|figma|wireframe|mockup|prototype|build|rebuild|make|create|develop|code|implement|integrate|integration|migrat(?:e|ion)|deploy|launch|host(?:ing)?|setup|set up|configure|automat(?:e|ion)|workflow|need|require|looking for|hiring|quote|proposal|scope|brief|project|product|saas|mvp|store|shop|e-?commerce|checkout|cart|payment|stripe|booking|calendar|system|portal|cms|wordpress|shopify|webflow|react|next\.?js|flutter|dashboard|software|admin|crm|poster|flyer|brochure|banner|thumbnail|deck|slides|illustration|packaging|video|animation|portfolio|platform|tool|bot|chatbot|api|backend|frontend|database|server|feature|features|deliverable|deliverables|deadline|budget|client|login|signup|auth|analytics|seo|car|vehicle|hardware|robot|drone|furniture|house|room|kitchen|remodel|renovat(?:e|ion)|install(?:ation)?|repair|event|conference|wedding|workshop|campaign|marketing|podcast|course|book|research|audit|consult(?:ing)?|custom|business|startup|studio|start|sell(?:ing)?|market|garden|farm|grow|open(?:ing)?|plan(?:ning)?|draw|sketch|paint|illustrate|write|edit|cook|bake|learn|study|prepare|clean|record|film|translate|convert|calculate|compare|review|test|compose|shoot|print|sew|assemble|fabricat(?:e|ion)|schedule|manage|organize|organise|coordinate|host|festival|concert|meetup|seminar|gala|fundraiser|charity|marathon|5k|tournament|tune|training|train\s+(?:a|an|my|our|the|your|staff|employees|team|model)|tutor(?:ing)?|coach(?:ing)?|restore|upgrade|replace|fix|wanna|help)\b/i;
 
 const OPTIONAL_MARKER_RE = /\b(maybe|might|possibly|probably|not sure|if possible|perhaps|optional(?:ly)?|or maybe|could also)\b/i;
 
 const REQUIREMENT_VERB_RE =
-  /\b(need|want|should|must|require|requires|please|can you|could you|how to|build|make|create|design|redesign|revamp|develop|add|include|includes|have|with|provide|will|allow|allows|show|shows|support|supports|integrate|migrate|deploy|launch|host|hosted|deliver|deliverables?|use|using|looking for|hiring|budget|deadline|target|organize|organise|plan|shoot|edit|write|draw|sketch|paint|illustrate|manufacture|assemble)\b/i;
+  /\b(need|want|wanna|should|must|require|requires|please|can you|could you|how to|build|rebuild|make|create|design|redesign|revamp|replace|upgrade|develop|add|include|includes|have|with|provide|will|allow|allows|show|shows|support|supports|integrate|automate|migrat(?:e|ion)|deploy|launch|host|hosted|deliver|deliverables?|use|using|looking for|hiring|budget|deadline|target|organize|organise|plan|shoot|edit|write|draw|sketch|paint|illustrate|manufacture|assemble|fabricat(?:e|ion)|sell(?:ing)?|set up|start|train(?:ing)?|tutor(?:ing)?|compose|translate|audit|prepare|restore)\b/i;
 
 const CONCRETE_DELIVERABLE_NOUN_RE =
   /\b(web ?site|web ?app|landing page|mobile app|android app|ios app|e-?commerce|store|shop|portal|dashboard|cms|crm|api|chatbot|logo|poster|flyer|brochure|banner|thumbnail|prototype|wireframe|mockup|branding|pitch deck|car|vehicle|robot|drone|furniture|video|podcast|event|conference|wedding|workshop|drawing|sketch|illustration|painting)\b/i;
@@ -209,7 +208,6 @@ const DOMAIN_GAPS: Record<ConcreteProjectType, GapDef[]> = {
       'Changes may never end',
       'How many rounds of changes are included'
     ),
-    DIGITAL_CONTENT_GAP,
   ],
   Software: [
     G(
@@ -311,7 +309,7 @@ const DOMAIN_GAPS: Record<ConcreteProjectType, GapDef[]> = {
   Event: [
     G(
       'Guest count and audience',
-      /\b(\d+\s?(?:people|guests|attendees|participants|seats|tickets)|audience|invitees)\b/i,
+      /\b(\d+[\s-]?(?:people|persons?|guests?|attendees?|participants?|students?|members?|seats?|tickets?|riders?|runners?|cyclists?|players?|volunteers?|donors?|founders?|visitors?|delegates?|learners?|kids|children)|audience|invitees)\b/i,
       3,
       'Logistics and capacity cannot be planned',
       'How many people or guests are expected'
@@ -457,46 +455,81 @@ const CONTEXT_GAPS: ContextGapRule[] = [
 ];
 
 export function detectDomain(text: string): ConcreteProjectType {
-  if (
-    /\b(car|cars|vehicle|truck|motorcycle|bike|go[- ]?kart|ev build|engine|chassis|robot|drone|hardware|pcb|electronics|3d print|furniture|cabinet|table|house|garage|workshop build|machine|prototype hardware)\b/i.test(
-      text
+  // Ignore instruction-like sentences so prompt injection cannot hijack domain detection
+  const cleaned = text
+    .split(/\n+|(?<=[.!?])\s+/)
+    .filter((s) => !INSTRUCTION_LIKE_RE.test(s))
+    .join(' ');
+  const t = cleaned.trim() || text;
+  const hasWebWord = /\b(web ?site|web ?page|landing page|(?:contact|about|pricing|home|faq|menu|checkout|booking|signup|login)\s+(?:form\s+)?page|contact\s+form|e-?commerce|shopify|woocommerce|wordpress|webflow|portal|cms|blog|portfolio|domain|hosting|seo|html\s+(?:page|site|template)|checkout)\b/i.test(t);
+  const hasSiteWord = /(?<!\b(?:construction|camp|job|work|build)\s)\bsite\b/i.test(t);
+  const hasOnlineShop = /\b(online\s+(?:store|shop)|e-?commerce\s+(?:store|shop)|shopify\s+(?:store|shop)|woocommerce\s+(?:store|shop)|web\s+store)\b/i.test(t);
+  const hasBrickShop = /\b(?:coffee|bakery|barber|gift|repair|pet|flower|bike|auto|print|book|wood|machine|pawn|thrift|tea|ice\s+cream|pizza|donut|sandwich|cake|shoe|watch|flower|floral)\s+shop\b/i.test(t);
+  const hasMobileApp = /\b(mobile app|android|ios|iphone|ipad|react native|flutter|apk|ipa|mobile application|mobile ui|kiosk app|desktop app)\b/i.test(t);
+  const isSupplierResearch = /\bresearch\b.{0,40}\b(?:suppliers?|vendors?|manufacturers?)\b/i.test(t);
+  const hasEventVerb = /\b(?:organi[sz]e|coordinate|host)\b|\bplan\s+(?:an?|the|our|my|\d+)/i.test(t);
+  const hasMediaDeliverable =
+    /\b(video|animation|reel|youtube|podcast|film|commercial|documentary|voiceover|audio edit|shoot|color grade|jingle|melody|music\s+track|soundtrack)\b/i.test(
+      t
     ) &&
-    !/\b(web ?site|web ?app|landing page|mobile app|ios|android|3d model|blender|game)\b/i.test(text)
-  ) {
-    return 'Physical';
-  }
-  if (/\b(event|conference|hackathon|wedding|seminar|meetup|concert|festival|party|gala|workshop)\b/i.test(text)) {
-    return 'Event';
-  }
-  if (
-    /\b(video|animation|reel|youtube|podcast|film|commercial|documentary|voiceover|audio edit|shoot)\b/i.test(text) &&
-    !/\b(web ?site|app|software|platform)\b/i.test(text)
-  ) {
-    return 'Media';
-  }
-  if (/\b(app|apps|android|ios|iphone|ipad|mobile application|react native|flutter|apk|ipa|mobile ui|saas)\b/i.test(text)) {
+    !hasWebWord &&
+    !hasSiteWord &&
+    !/\b(app|software|platform)\b/i.test(t);
+  const hasDesignDeliverable =
+    !isSupplierResearch &&
+    /\b(logo|poster|flyer|brochure|banner|thumbnail|brand(?:ing)?|identity|figma|ui kit|ui\/ux|ux\/ui|mockup|wireframe|prototype|illustrat(?:e|ion|ions)|packaging|business card|letterhead|infographic|pitch deck|slide deck|graphic design|cover art|book cover|album cover|signage)\b/i.test(
+      t
+    ) &&
+    !hasWebWord &&
+    !hasSiteWord &&
+    !hasOnlineShop;
+
+  if (hasMobileApp) {
     return 'App';
   }
   if (
-    /\b(api|backend|microservice|webhook|bot|chatbot|scraper|automation|workflow|cli|script|database|pipeline|integration)\b/i.test(
-      text
+    /\b(car|cars|vehicle|truck|motorcycle|bike|go[- ]?kart|ev build|engine|chassis|robot|drone|hardware|pcb|electronics|3d print|furniture|cabinet|table|kitchen|bathroom|garage|pergola|patio|(?<!\b(?:pitch|slide|brand|sales|investor|card|tape|cassette|steam|flight)\s)deck(?!\s+slides?)|fence|shed|coop|bookshelf|shelf|bench|piano|rooftop solar|renovat(?:e|ion)|remodel|fabricat(?:e|ion)|assemble|welded|weld|solar[- ]powered|irrigation|booth|cargo\s+bike|rack|workshop build|machine|prototype hardware)\b/i.test(
+      t
     ) &&
-    !/\b(web ?site|landing page|blog|portfolio|e-?commerce|store|shop)\b/i.test(text)
+    !hasWebWord &&
+    !hasSiteWord &&
+    !/\b(3d model|blender|game|workshop\s+for)\b/i.test(t)
+  ) {
+    return 'Physical';
+  }
+  if (
+    /\b(event|conference|hackathon|wedding|seminar|meetup|concert|festival|party|gala|workshop|fundraiser|5k|charity\s+(?:run|walk|event|gala)|race|tournament|expo|summit|demo\s+day|townhall|symposium|retreat|banquet)\b/i.test(t) &&
+    !hasWebWord &&
+    !hasSiteWord &&
+    (hasEventVerb || (!hasMediaDeliverable && !hasDesignDeliverable))
+  ) {
+    return 'Event';
+  }
+  if (hasMediaDeliverable) {
+    return 'Media';
+  }
+  if (
+    /\b(api|backend|microservice|webhook|bot|chatbot|scraper|scrape|automation|workflow|cli|script|database|pipeline|integration|github actions|docker|python|typescript|node\.?js|rust)\b/i.test(
+      t
+    ) &&
+    !hasWebWord &&
+    !hasSiteWord &&
+    !hasOnlineShop
   ) {
     return 'Software';
   }
-  if (
-    /\b(logo|poster|flyer|brochure|design a|banner|thumbnail|brand(?:ing)?|identity|figma|ui\/ux|ux\/ui|mockup|wireframe|prototype|illustration|packaging|pitch deck|slide deck|graphic design)\b/i.test(
-      text
-    ) &&
-    !/\b(web ?site|web ?page|landing page|e-?commerce|store|shop|portal)\b/i.test(text)
-  ) {
+  if (hasDesignDeliverable) {
     return 'Design';
   }
+  if (/\b(apps?)\b/i.test(t) && !hasWebWord && !hasSiteWord) {
+    return 'App';
+  }
   if (
-    /\b(web ?site|web ?page|landing page|e-?commerce|store|shop|portal|cms|wordpress|shopify|webflow|blog|portfolio|domain|hosting|seo|html|checkout)\b/i.test(
-      text
-    )
+    hasWebWord ||
+    hasSiteWord ||
+    hasOnlineShop ||
+    (/\b(store|shop)\b/i.test(t) && !hasBrickShop) ||
+    /\bsaas\b/i.test(t)
   ) {
     return 'Website';
   }
@@ -626,6 +659,7 @@ export function deriveCaseTitle(text: string, type: ConcreteProjectType, maxLen 
       }
       line = line.replace(/\s+/g, ' ').trim();
       if (!line || GREETING_ONLY_RE.test(line)) continue;
+      if (INSTRUCTION_LIKE_RE.test(line)) continue;
       if (line.length < 20) continue;
       if (line.length <= maxLen) return line;
       const cut = line.slice(0, maxLen - 1);
@@ -834,16 +868,20 @@ export function analyzeWithRules(text: string, type: ConcreteProjectType): Point
     );
   }
 
-  for (const w of CONTRADICTION_TOPICS) {
+  for (const w of findContradictionTopics(normalizedText)) {
+    const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const stem = w.length >= 5 && w.endsWith('s') ? escaped.slice(0, -1) + 's?' : escaped + 's?';
     const noMatch = normalizedText.match(
       new RegExp(
-        `\\b(no|without|(?:don['’]?t|do not) (?:need|want)|skip|drop)\\s+(?:an?\\s+|the\\s+)?${w}\\b(?!\\s+(?:fees?|charges?|limits?|issues?|problems?|errors?|bugs?))`,
+        `\\b(no|without|(?:don['’]?t|do not) (?:need|want)|skip|drop|cancel|remove|exclude)\\s+(?:an?\\s+|the\\s+)?${stem}\\b(?!\\s+(?:fees?|charges?|limits?|issues?|problems?|errors?|bugs?))`,
         'i'
       )
     );
     if (!noMatch) continue;
-    const masked = normalizedText.replace(noMatch[0], ' '.repeat(noMatch[0].length));
-    const other = masked.match(new RegExp(`[^.\\n]*\\b${w}\\b[^.\\n]*`, 'i'));
+    const start = noMatch.index ?? 0;
+    const masked =
+      normalizedText.slice(0, start) + ' '.repeat(noMatch[0].length) + normalizedText.slice(start + noMatch[0].length);
+    const other = masked.match(new RegExp(`[^.\\n]*\\b${stem}\\b[^.\\n]*`, 'i'));
     if (other) {
       points.push(
         makePoint(
@@ -1106,6 +1144,16 @@ export function getPreFlightHints(text: string): PreFlightHints {
 const DROP_RE = /\b(drop|remove|skip|cancel|no longer need|don['’]?t need|do not need|cut|without|scrap)\b/i;
 const CHANGE_RE = /\b(change|switch|replace|move|push|pull|instead|update|earlier|later|extend|shorten|bump|now want|make it)\b/i;
 const NEW_SCOPE_RE = /\b(also|add|plus|extra|new|include|can we get|one more|bonus|btw|by the way|forgot to mention|would love|need)\b/i;
+const SCOPE_MATCH_STOPWORDS = new Set([
+  ...STOPWORDS,
+  'drop', 'dropped', 'remove', 'removed', 'skip', 'skipped', 'cancel', 'cancelled',
+  'scrap', 'without', 'longer', 'change', 'changed', 'switch', 'replace', 'move',
+  'moved', 'push', 'pull', 'instead', 'update', 'earlier', 'later', 'extend',
+  'shorten', 'bump', 'want', 'make', 'also', 'plus', 'extra', 'include', 'more',
+  'bonus', 'mention', 'forgot', 'would', 'love', 'actually', 'just', 'only',
+  'still', 'from', 'into', 'over', 'some', 'both', 'each', 'launch', 'event',
+  'project', 'build', 'work', 'site', 'using', 'keep', 'turn', 'give', 'take',
+]);
 
 /**
  * Deterministic local fallback for the Scope-Creep Detector.
@@ -1138,9 +1186,11 @@ export function detectScopeCreepWithRules(
     const unseenDate = newDates.find((d) => !baseDates.has(d.toLowerCase()));
 
     if (DROP_RE.test(s)) {
+      const dropSubject = s.replace(DROP_RE, ' ');
+      const dropWords = normKey(dropSubject).split(' ').filter((w) => w.length >= 4 && !SCOPE_MATCH_STOPWORDS.has(w));
       const matchedPt = basePoints.find((p) => {
-        const keyWords = normKey(p.title).split(' ').filter((w) => w.length >= 4 && !STOPWORDS.has(w));
-        return keyWords.some((w) => s.toLowerCase().includes(w));
+        const keyWords = normKey(p.title).split(' ').filter((w) => w.length >= 4 && !SCOPE_MATCH_STOPWORDS.has(w));
+        return keyWords.some((w) => dropWords.includes(w));
       });
       candidates.push({
         id: makeId(),

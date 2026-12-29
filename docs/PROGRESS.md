@@ -80,6 +80,32 @@
   - `npx.cmd wrangler secret list` -> `TURNSTILE_SECRET` configured; `/api/health` -> `200 {"ok":true,"turnstileSiteKey":"0x4AAAAAAHFjN8r3ACqfO053","aiMode":"workers-ai"}` and `Permissions-Policy: microphone=(self), camera=(self), geolocation=()`.
   - `npm.cmd audit --audit-level=high` -> `found 0 vulnerabilities`; `gitleaks detect --source . --verbose` -> `no leaks found`; static pattern scan clean (`Math.random` only in `rain.ts`, single `setHtml` helper, no `unsafe-inline`/`unsafe-eval` in `script-src`).
 
+- **150-example general root-cause hardening (Rounds 1–3):**
+  - `src/shared/verify.ts`: expanded `CONTRADICTION_TOPICS` (`livestream`, `livestreaming`, `catering`, `analytics`, `newsletter`, `shipping`, `comments`, `subscriptions`) and added stem-aware dynamic contradiction matching (`topicStemPattern`, reused in `isQuoteAmbiguousOrContradicted` and `rules.ts`) so singular/plural pairs (e.g. `newsletters`/`newsletter`, `comments`/`comment`) are caught without false positives on `no fees`/`no errors`/`no limits`.
+  - `src/shared/rules.ts`:
+    - Expanded `PROJECT_HINT_RE` & `REQUIREMENT_VERB_RE` (fixed `train` false-positive on fixture `14-non-project-recipe` by matching `training` or `train <object>`).
+    - Removed `DIGITAL_CONTENT_GAP` (`Content owner`) from `Design` so non-web design briefs never leak web launch questions.
+    - Fixed `Event` `Guest count and audience` regex for hyphens/singulars and additional participant nouns (`riders`, `runners`, `cyclists`, `players`, `volunteers`, `donors`, `founders`, `visitors`, `delegates`, `learners`, `kids`, `children`).
+    - Hardened `detectDomain`: strips instruction-like sentences; excludes brick-and-mortar shops (`coffee shop`, etc.); added `isSupplierResearch` guard before `Design`; tightened `html\s+(?:page|site|template)` and added `woocommerce` + `(contact|about|pricing|...) page` / `contact form`; removed bare `design a` catch-all from `Design`; guarded `deck` against `pitch deck`/`slide deck` (preserving fixture `24-branding-figma-deck`); guarded `Event` against hijacking `Design`/`Media` deliverables when no event-organizing verb is present; added `summit`, `demo day`, `townhall`, `symposium`, `retreat`, `banquet`, `5k`, `race`, `tournament`, `expo`.
+    - Updated `deriveCaseTitle` to skip `INSTRUCTION_LIKE_RE` lines when another substantive line exists.
+    - Added `SCOPE_MATCH_STOPWORDS` in `detectScopeCreepWithRules` to prevent verb collisions (e.g. `skip`).
+  - `src/client/routes/app.ts`: short-circuited `extractPastedReply` and `runScopeCheck` in demo mode when `isServerDemoModeEnabled()` is false (matching `/api/analyze`), eliminating expected `403` console errors on `/api/reply` and `/api/diff` while keeping production Turnstile enforcement intact.
+  - **Evidence:**
+    - 3 × 50 = 150 randomized examples (`eval50.ts`, `eval50_round2.ts`, `eval50_round3.ts` in scratch dir):
+      - Round 1: `50/50` accepted, `0` web leaks, `0` bad titles, `0` quote failures, `0` contradiction/date/injection misses (2 subjective labels: kids treasure hunt -> `Event`, cello melody -> `Media`).
+      - Round 2: `50/50` zero failures across every check; Charity Fundraiser Gala check 4/4 passed.
+      - Round 3: `50/50` zero failures across every check; scope-creep check 3/3 verified (`dropped`, `new`, `changed`).
+    - `npm.cmd run typecheck` & `npx.cmd tsc -p tsconfig.worker.json --noEmit`: exit `0`.
+    - `npm.cmd run test:unit`: **86/86 passed** (5/5 files).
+    - `npm.cmd run build`: exit `0` (380ms).
+    - `npm.cmd run test:e2e` against local `wrangler dev --local`: **20/20 passed** (1.0m).
+    - `gitleaks detect --source . --verbose`: `24 commits scanned`, `no leaks found`.
+    - Deployed to `https://proofneko.patro15064.workers.dev` (Version ID `b28b893a-8352-479d-86e5-da3fe3d511d7`).
+    - Live production verification:
+      - `GET /api/health` -> `200 {"ok":true,"turnstileSiteKey":"0x4AAAAAAHFjN8r3ACqfO053","aiMode":"workers-ai","demoModeEnabled":false}`.
+      - Direct `POST /api/analyze`, `POST /api/reply`, `POST /api/diff` with valid schemas and no Turnstile -> all `403 {"error":"bad_input"}`.
+      - Live browser check (`?demo=1#/new`, Charity Gala + pasted reply + Compare scope creep, brochure for charity marathon, WhatsApp injection + contact form page): `apiCallsDuringDemoBrowserFlow: ["200 /api/health"]`, `consoleErrors: []`, `pageErrors: []`, all assertions passed.
+
 ## Blocked / Pending Suraj
 - Optional `GROQ_API_KEY`: ProofNeko now runs Cloudflare Workers AI (`@cf/meta/llama-4-scout-17b-16e-instruct` + `@cf/openai/whisper`) by default for anyone opening the app. If you also want Groq (`openai/gpt-oss-20b`) as the primary engine, run `npx wrangler secret put GROQ_API_KEY` (and enable Zero Data Retention in Groq console Data Controls).
 - Phase 7 held per Suraj's request until additional features are added.

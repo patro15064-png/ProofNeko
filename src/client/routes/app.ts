@@ -1162,16 +1162,21 @@ export function initAppRouter(): void {
     }
     try {
       toast('Checking reply text for verified quotes…');
-      const res = await callReplyApi(maskedReply, candidatePoints, getTurnstileToken());
-      resetTurnstile();
-
+      const demoMode = isDemoMode();
       let rawUpdates: Array<{ id: string; answer: string; quote: string }>;
       let usedFallback = false;
-      if (res.ok) {
-        rawUpdates = res.updates;
-      } else {
+      if (demoMode && !(await isServerDemoModeEnabled())) {
         usedFallback = true;
         rawUpdates = extractReplyWithRules(rawReply, candidatePoints);
+      } else {
+        const res = await callReplyApi(maskedReply, candidatePoints, demoMode ? '' : getTurnstileToken());
+        if (!demoMode) resetTurnstile();
+        if (res.ok) {
+          rawUpdates = res.updates;
+        } else {
+          usedFallback = true;
+          rawUpdates = extractReplyWithRules(rawReply, candidatePoints);
+        }
       }
 
       const validIds = new Set(cur.points.map((p) => p.id));
@@ -1346,16 +1351,21 @@ export function initAppRouter(): void {
       const maskedBase = maskContactInfo(cur.text);
       const maskedNew = maskContactInfo(rawNew);
       const pts = cur.points.map((p) => ({ id: p.id, status: p.status, title: maskContactInfo(p.title) }));
-      const apiRes = await callDiffApi(maskedBase, pts, maskedNew, getTurnstileToken());
-      resetTurnstile();
-
+      const demoMode = isDemoMode();
       let found: ScopeChange[];
       let usedFallback = false;
-      if (apiRes.ok) {
-        found = verifyScopeChanges(apiRes.changes, rawNew, cur.text);
-      } else {
+      if (demoMode && !(await isServerDemoModeEnabled())) {
         usedFallback = true;
         found = detectScopeCreepWithRules(cur.text, cur.points, rawNew);
+      } else {
+        const apiRes = await callDiffApi(maskedBase, pts, maskedNew, demoMode ? '' : getTurnstileToken());
+        if (!demoMode) resetTurnstile();
+        if (apiRes.ok) {
+          found = verifyScopeChanges(apiRes.changes, rawNew, cur.text);
+        } else {
+          usedFallback = true;
+          found = detectScopeCreepWithRules(cur.text, cur.points, rawNew);
+        }
       }
 
       cur.scopeChanges = found;

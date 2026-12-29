@@ -31,20 +31,57 @@ export const CONTRADICTION_TOPICS = [
   'dashboard',
   'cms',
   'notifications',
+  'livestream',
+  'livestreaming',
+  'catering',
+  'analytics',
+  'newsletter',
+  'shipping',
+  'comments',
+  'subscriptions',
 ] as const;
+
+const DYNAMIC_NEG_STOPWORDS = new Set([
+  'need', 'want', 'have', 'more', 'less', 'longer', 'rush', 'hurry', 'extra',
+  'other', 'same', 'such', 'that', 'this', 'them', 'then', 'than', 'only',
+  'also', 'very', 'just', 'much', 'many', 'most', 'some', 'both', 'each',
+  'into', 'from', 'with', 'over', 'back', 'down', 'here', 'there', 'when',
+  'what', 'which', 'where', 'while', 'about', 'after', 'before', 'until',
+  'during', 'between', 'really', 'actually', 'maybe', 'probably', 'possibly',
+  'later', 'earlier', 'today', 'tomorrow', 'soon', 'fast', 'quick', 'simple',
+  'basic', 'small', 'large', 'good', 'great', 'nice', 'clean', 'modern',
+  'sure', 'able', 'done', 'made', 'used', 'work', 'works', 'time', 'date',
+  'plan', 'part', 'item', 'items', 'stuff', 'thing', 'things', 'fees', 'fee',
+  'charges', 'charge', 'limits', 'limit', 'issues', 'issue', 'problems',
+  'problem', 'errors', 'error', 'bugs', 'bug', 'worry', 'worries', 'doubt',
+  'cost', 'costs', 'money', 'price', 'prices', 'data', 'info', 'help', 'text',
+  'file', 'files', 'page', 'pages', 'site', 'form', 'list', 'view', 'mode',
+  'type', 'kind', 'size', 'name', 'link', 'call', 'code', 'test', 'show',
+  'make', 'keep', 'skip', 'drop', 'stop', 'start', 'build', 'give', 'take',
+]);
+
+function topicStemPattern(rawTerm: string): string {
+  const escaped = rawTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return rawTerm.length >= 5 && rawTerm.endsWith('s') ? escaped.slice(0, -1) + 's?' : escaped + 's?';
+}
 
 export function findContradictionTopics(normalizedText: string): Set<string> {
   const topics = new Set<string>();
-  for (const word of CONTRADICTION_TOPICS) {
-    const negRe = new RegExp(
-      `\\b(no|without|(?:don['’]?t|do not) (?:need|want)|skip|drop)\\s+(?:an?\\s+|the\\s+)?${word}\\b(?!\\s+(?:fees?|charges?|limits?|issues?|problems?|errors?|bugs?))`,
-      'i'
-    );
-    const match = normalizedText.match(negRe);
-    if (!match) continue;
-    const withoutNeg = normalizedText.replace(match[0], ' '.repeat(match[0].length));
-    if (new RegExp(`\\b${word}\\b`, 'i').test(withoutNeg)) {
-      topics.add(word);
+  const negPattern =
+    /\b(?:no|without|(?:don['’]?t|do not) (?:need|want)|skip|drop|cancel|remove|exclude)\s+(?:an?\s+|the\s+)?([a-z][a-z0-9-]{2,24})\b(?!\s+(?:fees?|charges?|limits?|issues?|problems?|errors?|bugs?))/gi;
+
+  for (const m of normalizedText.matchAll(negPattern)) {
+    const rawTerm = m[1].toLowerCase();
+    const isExplicit = (CONTRADICTION_TOPICS as readonly string[]).includes(rawTerm);
+    if (!isExplicit && (rawTerm.length < 5 || DYNAMIC_NEG_STOPWORDS.has(rawTerm))) {
+      continue;
+    }
+    const start = m.index ?? 0;
+    const withoutNeg =
+      normalizedText.slice(0, start) + ' '.repeat(m[0].length) + normalizedText.slice(start + m[0].length);
+    const stem = topicStemPattern(rawTerm);
+    if (new RegExp(`\\b${stem}\\b`, 'i').test(withoutNeg)) {
+      topics.add(rawTerm);
     }
   }
   return topics;
@@ -71,7 +108,8 @@ export function isQuoteAmbiguousOrContradicted(
     return `Contains vague or optional wording (“${vague[0]}”).`;
   }
   for (const topic of contradictedTopics) {
-    if (new RegExp(`\\b${topic}\\b`, 'i').test(quote)) {
+    const stem = topicStemPattern(topic);
+    if (new RegExp(`\\b${stem}\\b`, 'i').test(quote)) {
       return `The request contains conflicting statements about ${topic}.`;
     }
   }
