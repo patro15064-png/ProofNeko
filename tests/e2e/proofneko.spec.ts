@@ -1023,12 +1023,22 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await page.getByRole('button', { name: 'Compare', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Draft boundary' })).toBeVisible();
 
-    // Phase 8: Export scope certificate modal
+    // Phase 8: Export scope certificate modal + print stylesheet hides chrome/rain/#app
     await page.getByRole('button', { name: 'Export scope certificate' }).click();
     await expect(dlg).toContainText('Scope Certificate');
     await expect(dlg.locator('.cert-pre')).toContainText('## Confirmed');
     await expect(dlg.locator('.cert-pre')).toContainText('## Unclear');
     await expect(dlg.locator('.cert-pre')).toContainText('## Missing');
+    await page.emulateMedia({ media: 'print' });
+    const printState = await page.evaluate(() => ({
+      bgDisplay: getComputedStyle(document.getElementById('bg-stage')!).display,
+      appDisplay: getComputedStyle(document.getElementById('app')!).display,
+      certBg: getComputedStyle(document.querySelector('.cert-pre')!).backgroundColor,
+    }));
+    expect(printState.bgDisplay).toBe('none');
+    expect(printState.appDisplay).toBe('none');
+    expect(printState.certBg).toBe('rgb(255, 255, 255)');
+    await page.emulateMedia({ media: 'screen' });
     await dlg.getByRole('button', { name: 'Close' }).click();
 
     // Phase 7: Snapshots — Save, edit title, Restore, and cap at 10

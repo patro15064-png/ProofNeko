@@ -1329,6 +1329,13 @@ audio {
 }
 
 @media print {
+  body:has(dialog#dlg[open]) .page {
+    display: none !important;
+  }
+  dialog#dlg::backdrop {
+    display: none !important;
+    background: transparent !important;
+  }
   dialog#dlg[open] {
     position: static;
     max-width: 100%;

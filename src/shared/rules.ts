@@ -1307,9 +1307,11 @@ export function buildScopeCertificateMarkdown(
   const openQs = sortOpenPoints(c.points).slice(0, 10);
 
   const engineLabel = c.engine === 'ai' ? 'AI + verified quotes' : 'Rules only';
+  const confirmedCount = confirmed.length;
+  const downgradedCount = unclear.filter((p) => p.why.startsWith('Downgraded:')).length;
   const proofLine =
-    c.engine === 'ai' && c.proofStats
-      ? `Proof check: ${c.proofStats.verified} kept Confirmed · ${c.proofStats.downgraded} downgraded to Unclear`
+    c.engine === 'ai'
+      ? `Proof check: ${c.proofStats ? c.proofStats.verified : confirmedCount} kept Confirmed · ${c.proofStats ? c.proofStats.downgraded : downgradedCount} downgraded to Unclear`
       : 'Proof check: rules engine · quotes still verified locally';
 
   const confirmedBlock = confirmed.length
