@@ -1040,11 +1040,12 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await dlg.getByRole('button', { name: 'OK' }).click();
     await expect(page.locator('#title')).toHaveValue('Need a modern website soon for our bakery');
 
-    // Save 10 more snapshots -> capped at 10 (oldest dropped)
+    // Save 10 more snapshots -> capped at 10 (oldest dropped with visible notice)
     for (let i = 0; i < 10; i++) {
       await page.getByRole('button', { name: 'Save snapshot' }).click();
     }
     await expect(page.locator('.snap-panel summary')).toContainText('Snapshots (10 / 10)');
+    await expect(page.locator('#toast')).toContainText('oldest dropped (max 10 per case)');
 
     // Phase 3: AI path proofStats audit line on Re-analyse + auto-snapshot
     await page.route('**/api/analyze', async (route) => {
@@ -1075,6 +1076,7 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     });
     await page.getByRole('button', { name: 'Re-analyse', exact: true }).click();
     await expect(page.locator('.proof-audit')).toContainText('Proof check: 2 kept Confirmed · 1 downgraded to Unclear');
+    await expect(page.locator('.snap-panel')).toContainText('Before re-analyse');
 
     // 360px overflow check on Review with new controls
     await page.setViewportSize({ width: 360, height: 800 });

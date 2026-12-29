@@ -248,7 +248,7 @@ function setHtml(container: HTMLElement, html: string): void {
   container.innerHTML = html;
 }
 
-function saveCaseSnapshot(c: CaseRecord, label?: string): boolean {
+function saveCaseSnapshot(c: CaseRecord, label?: string): { ok: boolean; droppedOldest: boolean } {
   const prev = c.snapshots ? [...c.snapshots] : undefined;
   const list = prev ? [...prev] : [];
   const snap: CaseSnapshot = {
@@ -274,12 +274,12 @@ function saveCaseSnapshot(c: CaseRecord, label?: string): boolean {
   if (!saved) {
     if (prev) c.snapshots = prev;
     else delete c.snapshots;
-    return false;
+    return { ok: false, droppedOldest: false };
   }
   if (droppedOldest) {
     toast(`Oldest snapshot dropped (max ${MAX_SNAPSHOTS_PER_CASE} per case).`);
   }
-  return true;
+  return { ok: true, droppedOldest };
 }
 
 function openBoundaryModal(c: CaseRecord): void {
@@ -1721,9 +1721,14 @@ export function initAppRouter(): void {
       renderReview();
     }
     if (a === 'save-snap' && cur) {
-      if (saveCaseSnapshot(cur)) {
+      const res = saveCaseSnapshot(cur);
+      if (res.ok) {
         snapPanelOpen = true;
-        toast('Snapshot saved.');
+        toast(
+          res.droppedOldest
+            ? `Snapshot saved — oldest dropped (max ${MAX_SNAPSHOTS_PER_CASE} per case).`
+            : 'Snapshot saved.'
+        );
         renderReview();
       }
     }
