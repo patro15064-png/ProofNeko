@@ -136,6 +136,11 @@
     - Deployed to `https://proofneko.patro15064.workers.dev` (Version ID `1bcee695-d415-413b-94cc-7a5c403942bf`).
     - Live production verification: `apiStatuses: { analyze: 403, reply: 403, diff: 403 }`, `consoleErrors: []`, `pageErrors: []`, `warehouse.eml` -> `General` (`hasWebLeak: false`), `desk.rtf` -> `Physical` preserving `Budget $1,100.`, `branding.csv` -> `Design` skipping header row, `n8n` -> `Software`, `es.eml` -> rejected on `#/new`, `brief.wav` -> `Transcribe audio` button visible.
     - Caveat: `.wav` uploads verified browser upload UI + player + `Transcribe audio` control; real speech-to-text Whisper inference (`POST /api/transcribe`) is Turnstile-gated in production and covered via mocked Workers AI in `worker.test.ts`.
+- **README & live screenshot showcase (plus `page` stopword fix):**
+  - Caught live scope-creep stopword collision while inspecting `05-scope-creep.png`: `"Skip the checkout page for now."` matched `"Menu page"` on `"page"`. Added generic UI nouns (`page`, `pages`, `form`, `card`, `item`, `feature`, `section`, `option`, `view`, `screen`, `module`, `mode`, `plan`, `flow`, `part`, `step`, etc.) to `SCOPE_MATCH_STOPWORDS` in `src/shared/rules.ts`.
+  - Redeployed live (`3100fe9f-04ef-4919-af67-4bf550a45c3a`); verified `86/86` unit tests, `typecheck`, `build`.
+  - Captured 8 fresh live screenshots into `docs/screenshots/` (`01-landing.png` through `08-mobile-360.png`) using `reducedMotion: 'reduce'` so headlines and red strings render complete, confirming `"Dropped: And checkout by 2027-03-10"` in `05-scope-creep.png`.
+  - Rewrote `README.md` with ProofNeko logo SVG, live links, visual gallery, full feature list, Mermaid architecture diagram, judge 60s demo guide, engineering journey, and verified gate table.
 
 ## Blocked / Pending Suraj
 - Optional `GROQ_API_KEY`: ProofNeko now runs Cloudflare Workers AI (`@cf/meta/llama-4-scout-17b-16e-instruct` + `@cf/openai/whisper`) by default for anyone opening the app. If you also want Groq (`openai/gpt-oss-20b`) as the primary engine, run `npx wrangler secret put GROQ_API_KEY` (and enable Zero Data Retention in Groq console Data Controls).

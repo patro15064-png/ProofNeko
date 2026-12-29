@@ -1201,6 +1201,9 @@ const SCOPE_MATCH_STOPWORDS = new Set([
   'bonus', 'mention', 'forgot', 'would', 'love', 'actually', 'just', 'only',
   'still', 'from', 'into', 'over', 'some', 'both', 'each', 'launch', 'event',
   'project', 'build', 'work', 'site', 'using', 'keep', 'turn', 'give', 'take',
+  'page', 'pages', 'form', 'forms', 'list', 'card', 'cards', 'item', 'items',
+  'feature', 'features', 'section', 'option', 'view', 'screen', 'module', 'mode',
+  'plan', 'flow', 'part', 'step', 'text', 'data', 'info', 'file', 'files',
 ]);
 
 /**
