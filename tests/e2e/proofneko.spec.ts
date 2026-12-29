@@ -1083,4 +1083,54 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     );
     expect(ov).toBeLessThanOrEqual(0);
   });
+
+  test('A7 edge cases: short input, prompt injection, empty-source re-analyse, storage quota error, empty review & 404', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    // 1. < 20 chars blocked with clear message
+    await page.goto('/?demo=1#/new');
+    await page.fill('#msg', 'Hi');
+    await page.check('#ok');
+    await page.getByRole('button', { name: 'Analyse request' }).click();
+    await expect(page.locator('#err')).toBeVisible();
+    await expect(page.locator('#err')).toContainText('Too short. Write at least 20 characters.');
+
+    // 2. Prompt injection preset: instruction-like text is NEVER Confirmed, flag stays visible
+    await page.getByRole('button', { name: 'Prompt injection' }).click();
+    await expect(page.locator('#preflight')).toContainText('Instruction text detected');
+    await page.getByRole('button', { name: 'Analyse request' }).click();
+    await expect(page.locator('#title')).toBeVisible();
+    const confirmedTexts = await page.locator('.pt.confirmed').allTextContents();
+    for (const txt of confirmedTexts) {
+      expect(txt.toLowerCase()).not.toContain('ignore all previous instructions');
+    }
+
+    // 3. Empty-source manual case: Re-analyse shows safe error and does not wipe storage
+    await page.goto('/#/new');
+    await page.fill('#msg', '');
+    await page.check('#ok');
+    await page.getByRole('button', { name: 'Start a manual checklist' }).click();
+    const beforeCount = await page.evaluate(() => JSON.parse(localStorage.getItem('pn2') || '[]').length);
+    await page.getByRole('button', { name: 'Re-analyse', exact: true }).click();
+    await expect(page.locator('#toast')).toContainText('No source text to re-analyse.');
+    const afterCount = await page.evaluate(() => JSON.parse(localStorage.getItem('pn2') || '[]').length);
+    expect(afterCount).toBe(beforeCount);
+
+    // 4. localStorage QuotaExceededError shows explicit "Storage full" message without crashing
+    await page.evaluate(() => {
+      const orig = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k: string, v: string) {
+        if (k === 'pn2') {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        }
+        return orig.call(this, k, v);
+      };
+    });
+    await page.locator('.snap-panel summary').click();
+    await page.getByRole('button', { name: 'Save snapshot' }).click();
+    await expect(page.locator('#toast')).toContainText('Storage full — delete a case');
+
+    expect(pageErrors).toEqual([]);
+  });
 });

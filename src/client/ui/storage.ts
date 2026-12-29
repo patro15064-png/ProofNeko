@@ -38,15 +38,18 @@ export function loadCases(): CaseRecord[] {
 }
 
 export function saveCases(cases: CaseRecord[]): boolean {
-  const capped = cases.slice(0, MAX_STORED_CASES);
-  const serialized = JSON.stringify(capped);
+  if (cases.length > MAX_STORED_CASES) {
+    toast(`Storage full — delete a case (limit: ${MAX_STORED_CASES} cases).`);
+    return false;
+  }
+  const serialized = JSON.stringify(cases);
   if (serialized.length > MAX_STORED_RAW_BYTES) {
     toast('Storage full — delete a case or snapshot before saving more.');
     return false;
   }
   try {
     window.localStorage.setItem(STORAGE_KEY, serialized);
-    memoryCases = capped;
+    memoryCases = cases;
     storageBlocked = false;
     return true;
   } catch (err) {
@@ -57,7 +60,7 @@ export function saveCases(cases: CaseRecord[]): boolean {
       toast('Storage full — delete a case or snapshot before saving more.');
       return false;
     }
-    memoryCases = capped;
+    memoryCases = cases;
     storageBlocked = true;
     toast('Storage is blocked. Cases last until you close this tab.');
     return false;
