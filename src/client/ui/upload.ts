@@ -184,6 +184,153 @@ async function runOcrDataUrl(
   }
 }
 
+function decodeQuotedPrintable(input: string): string {
+  const unfolded = input.replace(/=\r?\n/g, '');
+  const bytes: number[] = [];
+  for (let i = 0; i < unfolded.length; i++) {
+    if (unfolded[i] === '=' && /^[0-9a-fA-F]{2}$/.test(unfolded.slice(i + 1, i + 3))) {
+      bytes.push(parseInt(unfolded.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      const ch = unfolded.charCodeAt(i);
+      if (ch < 128) bytes.push(ch);
+      else {
+        const enc = new TextEncoder().encode(unfolded[i]);
+        for (const b of enc) bytes.push(b);
+      }
+    }
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes));
+}
+
+function decodeMimeWords(s: string): string {
+  return s.replace(/=\?([^?]+)\?([bqBQ])\?([^?]*)\?=/g, (_m, _cs, enc: string, data: string) => {
+    try {
+      if (enc.toUpperCase() === 'Q') {
+        return decodeQuotedPrintable(data.replace(/_/g, ' '));
+      }
+      const bin = atob(data.replace(/\s+/g, ''));
+      const arr = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      return new TextDecoder('utf-8', { fatal: false }).decode(arr);
+    } catch {
+      return data;
+    }
+  });
+}
+
+function extractEmailText(raw: string): string {
+  const normalized = raw.replace(/\r\n?/g, '\n');
+  const sepIdx = normalized.indexOf('\n\n');
+  if (sepIdx === -1) return normalized.trim();
+  const headerBlock = normalized.slice(0, sepIdx);
+  if (!/^(?:from|to|subject|date|return-path|received|mime-version|content-type):/im.test(headerBlock)) {
+    return normalized.trim();
+  }
+  const unfoldedHeaders = headerBlock.replace(/\n[ \t]+/g, ' ');
+  const subjectMatch = unfoldedHeaders.match(/^Subject:\s*(.+)$/im);
+  const subject = subjectMatch ? decodeMimeWords(subjectMatch[1].trim()) : '';
+  const cteMatch = unfoldedHeaders.match(/^Content-Transfer-Encoding:\s*([^\s;]+)/im);
+  const topCte = cteMatch ? cteMatch[1].toLowerCase() : '';
+  const boundaryMatch = unfoldedHeaders.match(/boundary=(?:"([^"]+)"|([^\s;]+))/i);
+  let body = normalized.slice(sepIdx + 2);
+
+  if (boundaryMatch) {
+    const boundary = boundaryMatch[1] || boundaryMatch[2];
+    const parts = body.split(`--${boundary}`);
+    let plainPart = '';
+    let htmlPart = '';
+    for (const part of parts) {
+      const pTrim = part.replace(/^\s+/, '');
+      if (!pTrim || pTrim.startsWith('--')) continue;
+      const pSep = pTrim.indexOf('\n\n');
+      if (pSep === -1) continue;
+      const pHdr = pTrim.slice(0, pSep);
+      let pBody = pTrim.slice(pSep + 2).trim();
+      const pCte = pHdr.match(/^Content-Transfer-Encoding:\s*([^\s;]+)/im)?.[1]?.toLowerCase() ?? '';
+      if (pCte === 'quoted-printable') pBody = decodeQuotedPrintable(pBody);
+      if (/Content-Type:\s*text\/plain/i.test(pHdr) && !plainPart) plainPart = pBody;
+      else if (/Content-Type:\s*text\/html/i.test(pHdr) && !htmlPart) {
+        htmlPart = pBody.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      }
+    }
+    body = plainPart || htmlPart || body;
+  } else if (topCte === 'quoted-printable') {
+    body = decodeQuotedPrintable(body);
+  }
+
+  const cleanBody = body.trim();
+  if (!cleanBody) return subject;
+  return subject && !cleanBody.toLowerCase().includes(subject.toLowerCase())
+    ? `${subject}\n\n${cleanBody}`
+    : cleanBody;
+}
+
+function extractRtfText(raw: string): string {
+  const s = raw.replace(/\r\n?/g, '\n');
+  if (!s.trimStart().startsWith('{\\rtf')) return raw.trim();
+  const skipGroups = new Set([
+    'fonttbl', 'colortbl', 'stylesheet', 'info', 'header', 'footer',
+    'headerl', 'headerr', 'footerl', 'footerr', 'pict', 'object', 'themedata',
+    'colorschememapping', 'latentstyles', 'datastore', 'pnseclvl',
+  ]);
+  const out: string[] = [];
+  const skipStack: boolean[] = [false];
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === '{') {
+      const rest = s.slice(i + 1);
+      const grp = rest.match(/^\\(\*|[a-z]+)/i);
+      const shouldSkip =
+        skipStack[skipStack.length - 1] ||
+        Boolean(grp && (grp[1] === '*' || skipGroups.has(grp[1].toLowerCase())));
+      skipStack.push(shouldSkip);
+      i++;
+      continue;
+    }
+    if (ch === '}') {
+      if (skipStack.length > 1) skipStack.pop();
+      i++;
+      continue;
+    }
+    if (skipStack[skipStack.length - 1]) {
+      i++;
+      continue;
+    }
+    if (ch === '\\') {
+      const next = s[i + 1];
+      if (next === '\\' || next === '{' || next === '}' || next === '$' || next === '%' || next === '&' || next === '#' || next === '_' || next === '-') {
+        out.push(next);
+        i += 2;
+        continue;
+      }
+      if (next === '~') {
+        out.push(' ');
+        i += 2;
+        continue;
+      }
+      if (next === "'" && /^[0-9a-fA-F]{2}$/.test(s.slice(i + 2, i + 4))) {
+        out.push(String.fromCharCode(parseInt(s.slice(i + 2, i + 4), 16)));
+        i += 4;
+        continue;
+      }
+      const ctrl = s.slice(i + 1).match(/^([a-z]+)(-?\d+)? ?/i);
+      if (ctrl) {
+        const word = ctrl[1].toLowerCase();
+        if (word === 'par' || word === 'line') out.push('\n');
+        else if (word === 'tab') out.push('\t');
+        i += 1 + ctrl[0].length;
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch !== '\n') out.push(ch);
+    i++;
+  }
+  return out.join('').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export async function extractFileText(file: File): Promise<string> {
   if (file.size > MAX_FILE_BYTES) {
     throw new Error('File is over 8 MB.');
@@ -238,6 +385,12 @@ export async function extractFileText(file: File): Promise<string> {
   const rawText = await file.text();
   if (looksBinary(rawText)) {
     throw new Error('Binary file cannot be read as text.');
+  }
+  if (lowerName.endsWith('.eml') || file.type === 'message/rfc822') {
+    return extractEmailText(rawText);
+  }
+  if (lowerName.endsWith('.rtf') || file.type === 'application/rtf') {
+    return extractRtfText(rawText);
   }
   return rawText.trim();
 }

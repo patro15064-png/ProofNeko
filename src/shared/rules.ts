@@ -65,7 +65,7 @@ export const DATE_RE =
   /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}\b|\b\d{1,2}[\/-]\d{1,2}(?:[\/-]\d{2,4})?\b|\b(?:by|before|on|next|this)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\bin \d+ (?:days?|weeks?|months?)\b|\btomorrow\b/gi;
 
 const PROJECT_HINT_RE =
-  /\?|\b(how\s+(?:to|do|can|should|would)|what\s+(?:is|are|should|do|does)|can\s+you|could\s+you|help\s+me|teach\s+me|show\s+me|explain|guide|web(?:site|page|app)?|site|app(?:lication)?|page|pages|screen|screens|logo|brand(?:ing| identity)?|design|redesign|revamp|ui|ux|figma|wireframe|mockup|prototype|build|rebuild|make|create|develop|code|implement|integrate|integration|migrat(?:e|ion)|deploy|launch|host(?:ing)?|setup|set up|configure|automat(?:e|ion)|workflow|need|require|looking for|hiring|quote|proposal|scope|brief|project|product|saas|mvp|store|shop|e-?commerce|checkout|cart|payment|stripe|booking|calendar|system|portal|cms|wordpress|shopify|webflow|react|next\.?js|flutter|dashboard|software|admin|crm|poster|flyer|brochure|banner|thumbnail|deck|slides|illustration|packaging|video|animation|portfolio|platform|tool|bot|chatbot|api|backend|frontend|database|server|feature|features|deliverable|deliverables|deadline|budget|client|login|signup|auth|analytics|seo|car|vehicle|hardware|robot|drone|furniture|house|room|kitchen|remodel|renovat(?:e|ion)|install(?:ation)?|repair|event|conference|wedding|workshop|campaign|marketing|podcast|course|book|research|audit|consult(?:ing)?|custom|business|startup|studio|start|sell(?:ing)?|market|garden|farm|grow|open(?:ing)?|plan(?:ning)?|draw|sketch|paint|illustrate|write|edit|cook|bake|learn|study|prepare|clean|record|film|translate|convert|calculate|compare|review|test|compose|shoot|print|sew|assemble|fabricat(?:e|ion)|schedule|manage|organize|organise|coordinate|host|festival|concert|meetup|seminar|gala|fundraiser|charity|marathon|5k|tournament|tune|training|train\s+(?:a|an|my|our|the|your|staff|employees|team|model)|tutor(?:ing)?|coach(?:ing)?|restore|upgrade|replace|fix|wanna|help)\b/i;
+  /\?|\b(how\s+(?:to|do|can|should|would)|what\s+(?:is|are|should|do|does)|can\s+you|could\s+you|help\s+me|teach\s+me|show\s+me|explain|guide|web(?:site|page|app)?|site|app(?:lication)?|page|pages|screen|screens|logo|brand(?:ing| identity)?|design|redesign|revamp|ui|ux|figma|wireframe|mockup|prototype|build|rebuild|make|create|develop|code|implement|integrate|integration|migrat(?:e|ion)|deploy|launch|host(?:ing)?|setup|set up|configure|automat(?:e|ion)|workflow|need|require|looking for|hiring|quote|proposal|scope|brief|project|product|saas|mvp|store|shop|e-?commerce|checkout|cart|payment|stripe|booking|calendar|system|portal|cms|wordpress|shopify|webflow|react|next\.?js|flutter|dashboard|software|admin|crm|poster|flyer|brochure|banner|thumbnail|deck|slides|illustration|packaging|video|animation|portfolio|platform|tool|bot|chatbot|api|webhook|docker|script|cli|postgres(?:ql)?|pipeline|etl|microservice|cron|scraper|endpoints?|graphql|sdk|backend|frontend|database|server|feature|features|deliverable|deliverables|deadline|budget|client|login|signup|auth|analytics|seo|car|vehicle|hardware|robot|drone|furniture|remodel|renovat(?:e|ion)|install(?:ation)?|repair|event|conference|wedding|workshop|campaign|marketing|podcast|course|book|research|audit|consult(?:ing)?|custom|business|startup|studio|start|sell(?:ing)?|market|garden|farm|grow|open(?:ing)?|plan(?:ning)?|draw|sketch|paint|illustrate|write|edit|cook|bake|learn|study|prepare|clean|record|film|translate|convert|calculate|compare|review|test|compose|shoot|print|sew|assemble|fabricat(?:e|ion)|schedule|manage|organize|organise|coordinate|host|festival|concert|meetup|seminar|gala|fundraiser|charity|marathon|5k|tournament|tune|training|train\s+(?:a|an|my|our|the|your|staff|employees|team|model)|tutor(?:ing)?|coach(?:ing)?|restore|upgrade|replace|fix|wanna|help)\b/i;
 
 const OPTIONAL_MARKER_RE = /\b(maybe|might|possibly|probably|not sure|if possible|perhaps|optional(?:ly)?|or maybe|could also)\b/i;
 
@@ -309,7 +309,7 @@ const DOMAIN_GAPS: Record<ConcreteProjectType, GapDef[]> = {
   Event: [
     G(
       'Guest count and audience',
-      /\b(\d+[\s-]?(?:people|persons?|guests?|attendees?|participants?|students?|members?|seats?|tickets?|riders?|runners?|cyclists?|players?|volunteers?|donors?|founders?|visitors?|delegates?|learners?|kids|children)|audience|invitees)\b/i,
+      /\b(\d+[\s-]?(?:people|persons?|guests?|attendees?|participants?|students?|members?|seats?|tickets?|riders?|runners?|cyclists?|players?|volunteers?|donors?|founders?|visitors?|delegates?|learners?|employees?|staff|engineers?|developers?|designers?|managers?|teachers?|doctors?|nurses?|artists?|clients?|customers?|partners?|family\s+members?|families|spectators?|adults?|couples?|kids|children)|audience|invitees)\b/i,
       3,
       'Logistics and capacity cannot be planned',
       'How many people or guests are expected'
@@ -461,36 +461,63 @@ export function detectDomain(text: string): ConcreteProjectType {
     .filter((s) => !INSTRUCTION_LIKE_RE.test(s))
     .join(' ');
   const t = cleaned.trim() || text;
-  const hasWebWord = /\b(web ?site|web ?page|landing page|(?:contact|about|pricing|home|faq|menu|checkout|booking|signup|login)\s+(?:form\s+)?page|contact\s+form|e-?commerce|shopify|woocommerce|wordpress|webflow|portal|cms|blog|portfolio|domain|hosting|seo|html\s+(?:page|site|template)|checkout)\b/i.test(t);
-  const hasSiteWord = /(?<!\b(?:construction|camp|job|work|build)\s)\bsite\b/i.test(t);
+  const hasWebWord = /\b(web ?site|web ?page|landing page|(?:contact|about|pricing|home|faq|menu|checkout|booking|signup|login)\s+(?:form\s+)?page|contact\s+form|e-?commerce|shopify(?!\s+(?:(?:order|sales|product|customer)\s+)?(?:webhooks?|api|json|graphql|data|export|orders?|rest|sync|connector|sdk|etl))|woocommerce(?!\s+(?:(?:order|sales|product|customer)\s+)?(?:webhooks?|api|json|rest|data|export|sync))|wordpress|webflow|portal|cms|blog|portfolio|domain|(?:web|cloud|site|shared|vps)\s+hosting|hosting\s+(?:provider|plan|setup|account|server)|domain\s+and\s+hosting|seo|html\s+(?:page|site|template)|checkout)\b/i.test(t);
+  const isDataPipelineOrBot =
+    /\b(python|etl|pipeline|scraper|scrape|webhooks?|cron|cli|sdk|bigquery|snowflake|airflow|kafka|microservice|daemon|docker|unit tests?|cloudflare worker|n8n|zapier|make\.com|automated\s+workflow|workflow\s+automation)\b/i.test(t) &&
+    !/\b(build|create|redesign|revamp|launch|migrate(?:\s+our)?)\s+(?:a\s+|an\s+|our\s+|the\s+)?(?:[a-z]+\s+){0,2}(?:web ?site|web ?page|landing page|storefront|online\s+store|store|shop|theme|portal|blog)\b/i.test(t);
+  const hasSiteWord =
+    /(?<!\b(?:on|off)[- ])(?<!\b(?:construction|camp|job|work|build|charger|charging|parking|solar|field|land|property|industrial|physical|test|survey|branch|school|farm|project|warehouse)\s)\bsite\b(?!\s+(?:study|survey|visit|assessment|inspection|selection|plan|audit|analysis|walk|prep|safety|manager|engineer))/i.test(
+      t
+    );
   const hasOnlineShop = /\b(online\s+(?:store|shop)|e-?commerce\s+(?:store|shop)|shopify\s+(?:store|shop)|woocommerce\s+(?:store|shop)|web\s+store)\b/i.test(t);
   const hasBrickShop = /\b(?:coffee|bakery|barber|gift|repair|pet|flower|bike|auto|print|book|wood|machine|pawn|thrift|tea|ice\s+cream|pizza|donut|sandwich|cake|shoe|watch|flower|floral)\s+shop\b/i.test(t);
   const hasMobileApp = /\b(mobile app|android|ios|iphone|ipad|react native|flutter|apk|ipa|mobile application|mobile ui|kiosk app|desktop app)\b/i.test(t);
-  const isSupplierResearch = /\bresearch\b.{0,40}\b(?:suppliers?|vendors?|manufacturers?)\b/i.test(t);
-  const hasEventVerb = /\b(?:organi[sz]e|coordinate|host)\b|\bplan\s+(?:an?|the|our|my|\d+)/i.test(t);
+  const isSupplierResearch =
+    /\b(?:audit|source|compar(?:e|ing)|vet|evaluate|negotiate|research|review|supply chain|procurement|logistics|moq)\b.{0,50}\b(?:packaging|suppliers?|vendors?|manufacturers?)\b/i.test(
+      t
+    ) || /\bpackaging\s+(?:suppliers?|vendors?|manufacturers?|waste|costs?|terms?)\b/i.test(t);
+  const hasEventVerb = /\b(?:organi[sz]e|coordinate|host|hosting)\b|\bplan\s+(?:an?|the|our|my|\d+)/i.test(t);
+  const hasMediaProdVerb =
+    /\b(edit(?:ing)?|film(?:ing)?|shoot(?:ing)?|record(?:ing)?|produc(?:e|ing|tion)|animat(?:e|ion|ing)|mix(?:ing)?|master(?:ing)?|voiceover|narrat(?:e|ion)|compose|documentary|reel|reels|clips?)\b/i.test(
+      t
+    );
   const hasMediaDeliverable =
-    /\b(video|animation|reel|youtube|podcast|film|commercial|documentary|voiceover|audio edit|shoot|color grade|jingle|melody|music\s+track|soundtrack)\b/i.test(
+    /\b(videos?|animations?|reels?|youtube|podcasts?|films?|tiktoks?|documentaries|(?:tv|video|radio|ad|brand|product|animated|30[- ]?sec(?:ond)?|60[- ]?sec(?:ond)?)\s+commercials?|commercial\s+(?:video|spot|ad|shoot|edit|film|production)|documentary|voiceovers?|audio edit|shoot|color grade|jingles?|melody|music\s+tracks?|soundtracks?)\b/i.test(
       t
     ) &&
     !hasWebWord &&
-    !hasSiteWord &&
-    !/\b(app|software|platform)\b/i.test(t);
+    !hasSiteWord;
+  const isMediaForApp =
+    hasMediaProdVerb &&
+    hasMediaDeliverable &&
+    !/\b(?:build|develop|code|create|make|revamp|redesign|ship|launch)\b.{0,30}\b(?:mobile\s+app|android|ios|app)\b/i.test(t);
   const hasDesignDeliverable =
     !isSupplierResearch &&
-    /\b(logo|poster|flyer|brochure|banner|thumbnail|brand(?:ing)?|identity|figma|ui kit|ui\/ux|ux\/ui|mockup|wireframe|prototype|illustrat(?:e|ion|ions)|packaging|business card|letterhead|infographic|pitch deck|slide deck|graphic design|cover art|book cover|album cover|signage)\b/i.test(
+    /\b(logo|poster|flyer|brochure|banner|thumbnail|brand(?:ing)?|identity|figma|adobe illustrator|indesign|photoshop|canva|ui kit|ui\/ux|ux\/ui|mockup|wireframe|prototype|illustrat(?:e|ion|ions)|packaging|(?:bottle|product|wine|food|jar|can|box|label)\s+labels?|business card|letterhead|infographic|postcard|sticker(?:s|\s+sheet)?|pitch deck|slide deck|graphic design|cover art|book cover|album cover|signage|print[- ]ready)\b/i.test(
       t
     ) &&
     !hasWebWord &&
     !hasSiteWord &&
     !hasOnlineShop;
 
-  if (hasMobileApp) {
+  if (hasMobileApp && !isMediaForApp) {
     return 'App';
   }
+  if (isMediaForApp) {
+    return 'Media';
+  }
   if (
-    /\b(car|cars|vehicle|truck|motorcycle|bike|go[- ]?kart|ev build|engine|chassis|robot|drone|hardware|pcb|electronics|3d print|furniture|cabinet|table|kitchen|bathroom|garage|pergola|patio|(?<!\b(?:pitch|slide|brand|sales|investor|card|tape|cassette|steam|flight)\s)deck(?!\s+slides?)|fence|shed|coop|bookshelf|shelf|bench|piano|rooftop solar|renovat(?:e|ion)|remodel|fabricat(?:e|ion)|assemble|welded|weld|solar[- ]powered|irrigation|booth|cargo\s+bike|rack|workshop build|machine|prototype hardware)\b/i.test(
+    isDataPipelineOrBot &&
+    !hasSiteWord &&
+    !hasOnlineShop
+  ) {
+    return 'Software';
+  }
+  if (
+    /\b(car|cars|vehicle|truck|motorcycle|bike|go[- ]?kart|ev build|engine|chassis|robot|drone(?!\s+(?:footage|aerial|clips?|video|shots?|reel|edit|photography|filming))|hardware|pcb|electronics|3d print|furniture|cabinet|table(?!\s+(?:runner|cloth|cover|tent|card|seating|chart|layout|sheet|row|column|data|sql|html))|desk|chair|stool|wardrobe|dresser|credenza|countertop|workbench|kitchen|bathroom|garage|pergola|patio|gazebo|greenhouse|trellis|railing|stair(?:s|case)|gate|(?:wood(?:en)?|cedar|timber|composite|patio|backyard|garden|outdoor|pool|raised|redwood|trex|porch|rooftop)\s+deck|deck\s+(?:build|construction|railing|stairs?|boards?|extension|repair|replacement|refinish)|fence|shed|coop|bookshelf|shelf|bench|piano|rooftop solar|renovat(?:e|ion)|remodel|fabricat(?:e|ion)|assemble|welded|weld|solar[- ]powered|irrigation|booth(?!\s+(?:backdrop|banner|graphics?|design|signage|display|art|artwork|flyer))|cargo\s+bike|rack|workshop build|machine|prototype hardware)\b/i.test(
       t
     ) &&
+    !(hasMediaProdVerb && hasMediaDeliverable) &&
     !hasWebWord &&
     !hasSiteWord &&
     !/\b(3d model|blender|game|workshop\s+for)\b/i.test(t)
@@ -498,18 +525,18 @@ export function detectDomain(text: string): ConcreteProjectType {
     return 'Physical';
   }
   if (
-    /\b(event|conference|hackathon|wedding|seminar|meetup|concert|festival|party|gala|workshop|fundraiser|5k|charity\s+(?:run|walk|event|gala)|race|tournament|expo|summit|demo\s+day|townhall|symposium|retreat|banquet)\b/i.test(t) &&
+    /\b(event|conference|hackathon|wedding|seminar|meetup|concert|festival|party|gala|workshop|fundraiser|5k|charity\s+(?:run|walk|event|gala|dinner|night|auction)|trivia\s+night|dinner|luncheon|reception|ceremony|celebration|race|tournament|expo|summit|demo\s+day|townhall|symposium|retreat|banquet)\b/i.test(t) &&
     !hasWebWord &&
     !hasSiteWord &&
     (hasEventVerb || (!hasMediaDeliverable && !hasDesignDeliverable))
   ) {
     return 'Event';
   }
-  if (hasMediaDeliverable) {
+  if (hasMediaDeliverable && !/\b(app|software|platform)\b/i.test(t) && (hasMediaProdVerb || !hasDesignDeliverable)) {
     return 'Media';
   }
   if (
-    /\b(api|backend|microservice|webhook|bot|chatbot|scraper|scrape|automation|workflow|cli|script|database|pipeline|integration|github actions|docker|python|typescript|node\.?js|rust)\b/i.test(
+    /\b(api|backend|microservice|webhook|bot|chatbot|scraper|scrape|automation|workflow\s+automation|automated\s+workflow|cli|script|database|pipeline|integration|github actions|docker|python|typescript|node\.?js|rust|zapier|n8n)\b/i.test(
       t
     ) &&
     !hasWebWord &&
@@ -597,11 +624,21 @@ export function domainGaps(text: string, type: ConcreteProjectType): Point[] {
   return missing;
 }
 
+const NON_ENGLISH_STOPWORDS_RE =
+  /\b(necesito|sitio|pagina|catalogo|productos|para|una|las|los|del|que|por|quiero|hola|merci|bonjour|pour|avec|une|des|veux|besoin|ich|und|mit|eine|einen|nicht|brauche|preciso|uma|com|nao|obrigado|ciao|vorrei|grazie|pagina)\b/gi;
+const ENGLISH_STOPWORDS_RE =
+  /\b(the|and|for|with|need|want|build|our|you|your|this|that|from|have|will|can|should|please|we|my|must)\b/gi;
+
 export function checkRequestProblem(text: string): string {
   if (text.length < 20) return 'Too short. Write at least 20 characters.';
   if (text.length > 8000) return 'Too long. The limit is 8,000 characters and nothing is cut silently.';
   const letters = text.match(/\p{L}/gu) || [];
   if (letters.length === 0 || letters.filter((c) => /[a-z]/i.test(c)).length < letters.length * 0.7) {
+    return 'This language is not supported yet. English comes first.';
+  }
+  const nonEnHits = (text.match(NON_ENGLISH_STOPWORDS_RE) || []).length;
+  const enHits = (text.match(ENGLISH_STOPWORDS_RE) || []).length;
+  if (nonEnHits >= 3 && enHits <= 1) {
     return 'This language is not supported yet. English comes first.';
   }
   if (!PROJECT_HINT_RE.test(text)) {
@@ -638,14 +675,25 @@ const GREETING_ONLY_RE =
  * lines in chat threads, skips greetings and short lines, and falls back to
  * "{ProjectType} brief".
  */
+const EMAIL_HEADER_RE =
+  /^(?:from|to|cc|bcc|reply-to|sender|subject|date|return-path|received|message-id|mime-version|content-type|content-transfer-encoding|dkim-signature|authentication-results|x-[a-z0-9-]+)\s*:/i;
+
+function isCsvHeaderRow(line: string): boolean {
+  if (!line.includes(',')) return false;
+  const cols = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+  if (cols.length < 3) return false;
+  return cols.every((c) => /^[a-z][a-z0-9_ -]{0,20}$/i.test(c) && c.split(/\s+/).length <= 2);
+}
+
 export function deriveCaseTitle(text: string, type: ConcreteProjectType, maxLen = 80): string {
   const normalized = normalizeForProof(text);
   const thread = extractAnalysisText(normalized);
   const candidateSources = thread.isChatThread ? [thread.analysisText, normalized] : [normalized];
   for (const src of candidateSources) {
     for (const rawLine of src.split('\n')) {
-      let line = rawLine.trim();
-      if (!line) continue;
+      const trimmedRaw = rawLine.trim();
+      if (!trimmedRaw || EMAIL_HEADER_RE.test(trimmedRaw) || isCsvHeaderRow(trimmedRaw)) continue;
+      let line = trimmedRaw;
       // Peel stacked chat prefixes like "[10:02 am] Client: (10:02) ..."
       for (let i = 0; i < 4; i++) {
         const next = line
@@ -697,7 +745,7 @@ export function extractAnalysisText(rawText: string): ThreadIntakeResult {
     if (!CHAT_LINE_DETECT_RE.test(line)) continue;
     const withoutTs = line.replace(/^\s*>\s*/, '').replace(TITLE_TIMESTAMP_RE, '').trim();
     const hadTimestamp = withoutTs !== line.replace(/^\s*>\s*/, '').trim();
-    if (!hadTimestamp && STRUCTURED_LABEL_RE.test(withoutTs)) continue;
+    if (!hadTimestamp && (STRUCTURED_LABEL_RE.test(withoutTs) || EMAIL_HEADER_RE.test(withoutTs))) continue;
     chatLineCount++;
     if (SELF_SPEAKER_RE.test(withoutTs)) continue;
     let body = withoutTs;

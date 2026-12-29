@@ -106,6 +106,37 @@
       - Direct `POST /api/analyze`, `POST /api/reply`, `POST /api/diff` with valid schemas and no Turnstile -> all `403 {"error":"bad_input"}`.
       - Live browser check (`?demo=1#/new`, Charity Gala + pasted reply + Compare scope creep, brochure for charity marathon, WhatsApp injection + contact form page): `apiCallsDuringDemoBrowserFlow: ["200 /api/health"]`, `consoleErrors: []`, `pageErrors: []`, all assertions passed.
 
+- **Multi-format real-browser hardening (Batches 4–10, 350 real-world cases across `.eml`, `.pdf`, `.docx`, `.md`, `.txt`, `.csv`, `.tsv`, `.json`, `.rtf`, `.log`, `.bin`, `.wav`, voice notes & internet gigs):**
+  - `src/client/ui/upload.ts`:
+    - Added zero-dependency `extractEmailText` (with `decodeQuotedPrintable` + `decodeMimeWords` Q/B decoding, folded headers, `multipart/alternative` preferring `text/plain` over stripped `text/html`, keeping clean `Subject:` + body without raw RFC headers).
+    - Added zero-dependency `extractRtfText` (skips metadata groups like `fonttbl`/`colortbl`/`stylesheet`/`info`, decodes `\par`/`\line`/`\tab`/`\'xx`, and preserves escaped `\$`, `\%`, `\&`, `\#`, `\_`, `\-`, `~`).
+  - `src/shared/rules.ts`:
+    - Added `EMAIL_HEADER_RE` so raw pasted email headers are never misclassified as chat threads in `extractAnalysisText` or picked as titles in `deriveCaseTitle`.
+    - Added `isCsvHeaderRow` so `deriveCaseTitle` skips CSV column header rows.
+    - Expanded `PROJECT_HINT_RE` with technical specs (`webhook`, `docker`, `script`, `cli`, `postgres`, `pipeline`, `etl`, `microservice`, `cron`, `scraper`, `endpoint`, `graphql`, `sdk`) and removed passive domestic nouns (`house`, `room`, `kitchen`) that accepted descriptive prose.
+    - Hardened `detectDomain`:
+      - Replaced bare `hosting` in `hasWebWord` with explicit web-hosting phrases so `"hosting a workshop/dinner/party"` stops hijacking into `Website`.
+      - Added `isDataPipelineOrBot` (including `n8n`, `zapier`, `make.com`, `automated workflow`, `workflow automation`) and excluded Shopify/WooCommerce API/webhook/order-webhook mentions from `hasWebWord`.
+      - Expanded `hasSiteWord` exclusions for `on-site`, `off-site`, and physical-site phrases (`site study`, `site assessment`, `warehouse site`, etc.).
+      - Replaced bare `workflow` in `Software` with `workflow automation` / `automated workflow` / `n8n` / `zapier`.
+      - Fixed `Media` plural nouns (`videos`, `reels`, `animations`, `films`, `podcasts`, `tiktoks`, `documentaries`, `voiceovers`, `jingles`, `soundtracks`), scoped `commercial` to TV/video/ad commercials, removed bare `episode` from `hasMediaProdVerb`, and added `isMediaForApp` so video/voiceover promos *for* an app stay `Media`.
+      - Expanded `Design` for `adobe illustrator`, `indesign`, `photoshop`, `canva`, `postcard`, `stickers`, `print-ready`, and product/bottle/wine labels; prevented `Media` from hijacking graphic assets (cover art, thumbnails) when no production verb exists; broadened `isSupplierResearch` for `compar(e|ing)` and `packaging (suppliers|vendors|manufacturers|waste|costs|terms)`.
+      - Fixed `Physical`: converted `deck` to positive physical-deck patterns (eliminating `"presentation deck"` homonym), guarded `drone` against `footage`/`aerial`/`clips`/`video`, `table` against `runner`/`cloth`/`seating`/`chart`, `booth` against `backdrop`/`banner`/`graphics`, and added carpentry nouns (`desk`, `chair`, `wardrobe`, `workbench`, `gazebo`, `greenhouse`, `trellis`, `railing`, `stairs`, `gate`, etc.).
+      - Expanded `Event` nouns (`trivia night`, `dinner`, `luncheon`, `reception`, `ceremony`, `celebration`, `charity dinner/night/auction`) and `Guest count and audience` nouns (`employees`, `staff`, `engineers`, `clients`, `partners`, `family members`, `families`, `adults`, `couples`, etc.).
+    - Added non-English Latin stopword detection in `checkRequestProblem` (Spanish/French/German/Portuguese) catching unaccented non-English briefs without affecting English.
+  - **Evidence (all run against real local Chromium + `wrangler dev --local`):**
+    - Batch 4 (50 cases): `43/50` → fixed → **`50/50`** (`0` page errors).
+    - Batch 5 (50 fresh cases, multi-page PDFs, DOCX tables, folded/HTML/fwd/base64 `.eml`): `44/50` → fixed → **`50/50`** (`0` page errors).
+    - Batch 6 (50 fresh cases): `42/50` → fixed → **`50/50`** (`0` page errors).
+    - Batch 7 (50 fresh cases): `45/50` → fixed → **`50/50`** (`0` page errors).
+    - Batch 8 (50 fresh cases): `45/50` → fixed → **`50/50`** (`0` page errors).
+    - Batch 9 (50 fresh cases): `49/50` → fixed → **`50/50`** (`0` page errors).
+    - Batch 10 (50 completely fresh unseen cases): **`50/50` FIRST TRY** (`0` failures, `0` page errors).
+    - Repo gates: `typecheck` exit `0`, `tsc -p tsconfig.worker.json --noEmit` exit `0`, `test:unit` **86/86 passed**, `build` exit `0` (276ms), `gitleaks` **25 commits scanned, no leaks found**, `test:e2e` **20/20 passed** (`54.1s`).
+    - Deployed to `https://proofneko.patro15064.workers.dev` (Version ID `1bcee695-d415-413b-94cc-7a5c403942bf`).
+    - Live production verification: `apiStatuses: { analyze: 403, reply: 403, diff: 403 }`, `consoleErrors: []`, `pageErrors: []`, `warehouse.eml` -> `General` (`hasWebLeak: false`), `desk.rtf` -> `Physical` preserving `Budget $1,100.`, `branding.csv` -> `Design` skipping header row, `n8n` -> `Software`, `es.eml` -> rejected on `#/new`, `brief.wav` -> `Transcribe audio` button visible.
+    - Caveat: `.wav` uploads verified browser upload UI + player + `Transcribe audio` control; real speech-to-text Whisper inference (`POST /api/transcribe`) is Turnstile-gated in production and covered via mocked Workers AI in `worker.test.ts`.
+
 ## Blocked / Pending Suraj
 - Optional `GROQ_API_KEY`: ProofNeko now runs Cloudflare Workers AI (`@cf/meta/llama-4-scout-17b-16e-instruct` + `@cf/openai/whisper`) by default for anyone opening the app. If you also want Groq (`openai/gpt-oss-20b`) as the primary engine, run `npx wrangler secret put GROQ_API_KEY` (and enable Zero Data Retention in Groq console Data Controls).
 - Phase 7 held per Suraj's request until additional features are added.
