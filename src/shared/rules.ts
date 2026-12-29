@@ -601,33 +601,38 @@ const GREETING_ONLY_RE =
 
 /**
  * Derive a clean, editable case title from raw request text or chat threads.
- * Strips timestamps and speaker prefixes, skips short lines and greeting-only
- * messages, and falls back to "{ProjectType} brief".
+ * Strips timestamps and speaker prefixes, prefers substantive Client/non-You
+ * lines in chat threads, skips greetings and short lines, and falls back to
+ * "{ProjectType} brief".
  */
 export function deriveCaseTitle(text: string, type: ConcreteProjectType, maxLen = 80): string {
   const normalized = normalizeForProof(text);
-  for (const rawLine of normalized.split('\n')) {
-    let line = rawLine.trim();
-    if (!line) continue;
-    // Peel stacked chat prefixes like "[10:02 am] Client: (10:02) ..."
-    for (let i = 0; i < 4; i++) {
-      const next = line
-        .replace(/^\s*>\s*/, '')
-        .replace(TITLE_TIMESTAMP_RE, '')
-        .replace(TITLE_SPEAKER_RE, '')
-        .replace(/^[A-Z][\w .'-]{0,24}(?:\([^)]{1,18}\))?:\s*/, '')
-        .trim();
-      if (next === line) break;
-      line = next;
+  const thread = extractAnalysisText(normalized);
+  const candidateSources = thread.isChatThread ? [thread.analysisText, normalized] : [normalized];
+  for (const src of candidateSources) {
+    for (const rawLine of src.split('\n')) {
+      let line = rawLine.trim();
+      if (!line) continue;
+      // Peel stacked chat prefixes like "[10:02 am] Client: (10:02) ..."
+      for (let i = 0; i < 4; i++) {
+        const next = line
+          .replace(/^\s*>\s*/, '')
+          .replace(TITLE_TIMESTAMP_RE, '')
+          .replace(TITLE_SPEAKER_RE, '')
+          .replace(/^[A-Z][\w .'-]{0,24}(?:\([^)]{1,18}\))?:\s*/, '')
+          .trim();
+        if (next === line) break;
+        line = next;
+      }
+      line = line.replace(/\s+/g, ' ').trim();
+      if (!line || GREETING_ONLY_RE.test(line)) continue;
+      if (line.length < 20) continue;
+      if (line.length <= maxLen) return line;
+      const cut = line.slice(0, maxLen - 1);
+      const lastSpace = cut.lastIndexOf(' ');
+      const trimmed = lastSpace >= Math.floor(maxLen * 0.6) ? cut.slice(0, lastSpace) : cut;
+      return `${trimmed.replace(/[,;:\s-]+$/, '')}…`;
     }
-    line = line.replace(/\s+/g, ' ').trim();
-    if (!line || GREETING_ONLY_RE.test(line)) continue;
-    if (line.length < 20) continue;
-    if (line.length <= maxLen) return line;
-    const cut = line.slice(0, maxLen - 1);
-    const lastSpace = cut.lastIndexOf(' ');
-    const trimmed = lastSpace >= Math.floor(maxLen * 0.6) ? cut.slice(0, lastSpace) : cut;
-    return `${trimmed.replace(/[,;:\s-]+$/, '')}…`;
   }
   return `${type} brief`;
 }
@@ -638,8 +643,10 @@ export interface ThreadIntakeResult {
 }
 
 const SELF_SPEAKER_RE = /^(?:you|me|freelancer|myself|agent|support|team)\s*(?:\([^)]{1,18}\))?:/i;
+const STRUCTURED_LABEL_RE =
+  /^(?:goal|budget|deadline|timeline|scope|deliverables?|requirements?|features?|notes?|summary|overview|subject|title|project|context|target|platform|pages?|stack|hosting|content|audience)\s*:/i;
 const CHAT_LINE_DETECT_RE =
-  /^\s*(?:(?:\[[^\]]+\]|\(\d{1,2}:\d{2}[^)]*\)|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4},?\s*\d{1,2}:\d{2}\s*(?:am|pm)?\s*-?|\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}\s*-?)\s*)?(?:(?:client|you|me|customer|user|sender)\s*:|[A-Z][\w .'-]{0,24}(?:\([^)]{1,18}\))?:\s*)/i;
+  /^\s*(?:(?:\[[^\]]+\]|\(\d{1,2}:\d{2}[^)]*\)|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4},?\s*\d{1,2}:\d{2}\s*(?:am|pm)?\s*-?|\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}\s*-?)\s*)?(?:(?:client|you|me|customer|user|sender)\s*(?:\([^)]{1,18}\))?:|[A-Z][\w .'-]{0,24}(?:\([^)]{1,18}\))?:\s*)/i;
 
 /**
  * Thread-aware chat intake: detects chat threads and selects substantive
@@ -654,8 +661,10 @@ export function extractAnalysisText(rawText: string): ThreadIntakeResult {
 
   for (const line of lines) {
     if (!CHAT_LINE_DETECT_RE.test(line)) continue;
-    chatLineCount++;
     const withoutTs = line.replace(/^\s*>\s*/, '').replace(TITLE_TIMESTAMP_RE, '').trim();
+    const hadTimestamp = withoutTs !== line.replace(/^\s*>\s*/, '').trim();
+    if (!hadTimestamp && STRUCTURED_LABEL_RE.test(withoutTs)) continue;
+    chatLineCount++;
     if (SELF_SPEAKER_RE.test(withoutTs)) continue;
     let body = withoutTs;
     for (let i = 0; i < 3; i++) {

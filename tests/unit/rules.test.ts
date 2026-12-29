@@ -302,6 +302,17 @@ describe('rules.ts — fixtures, domains, and invariants', () => {
 
     const plain = 'Build a portfolio website with a contact page.';
     expect(extractAnalysisText(plain)).toEqual({ isChatThread: false, analysisText: plain });
+
+    // Structured non-chat brief labels must NOT be misclassified as chat speakers
+    const structured = 'Goal: Build a bakery website\nBudget: $5000\nDeadline: 2027-02-01';
+    expect(extractAnalysisText(structured)).toEqual({ isChatThread: false, analysisText: structured });
+
+    // Title prefers substantive Client line over substantive You/Me line
+    const youFirst =
+      '[10:00 am] You: Hey, please share your project scope and timeline details\n[10:01 am] Client: Need a bakery website with menu and online contact form';
+    expect(deriveCaseTitle(youFirst, 'Website')).toBe(
+      'Need a bakery website with menu and online contact form'
+    );
   });
 
   it('handles greeting-only input gracefully in analyzeWithRules without Confirmed points or throw', () => {
