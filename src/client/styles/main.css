@@ -763,7 +763,9 @@ button:disabled {
   color: #fff;
   font: clamp(22px, 5vw, 34px) Elite, monospace;
   padding: 6px 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chips span {

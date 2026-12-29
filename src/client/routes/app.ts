@@ -780,7 +780,7 @@ export function initAppRouter(): void {
     setHtml(
       viewEl,
       `${storageNoticeHtml()}
-      <input id="title" aria-label="Case title" value="${esc(c.title)}">
+      <input id="title" aria-label="Case title" title="${esc(c.title)}" value="${esc(c.title)}">
       <div class="tabs chips">
         <span class="verdict verdict-${verdict.level}">${esc(verdict.label)}</span>
         <span class="confirmed">✓ ${confirmedCount} confirmed</span>
@@ -1287,6 +1287,7 @@ export function initAppRouter(): void {
     if (target.id === 'msg') updateIntakeStats();
     if (target.id === 'title' && cur) {
       cur.title = (target as HTMLInputElement).value.slice(0, 200);
+      (target as HTMLInputElement).title = cur.title;
       cur.approved = '';
       upsertCase(cur);
     }

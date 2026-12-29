@@ -1088,12 +1088,23 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await expect(page.locator('.proof-audit')).toContainText('Proof check: 2 kept Confirmed · 1 downgraded to Unclear');
     await expect(page.locator('.snap-panel')).toContainText('Before re-analyse');
 
-    // 360px overflow check on Review with new controls
+    // 360px overflow check, title tooltip/ellipsis & visible focus ring on Review
     await page.setViewportSize({ width: 360, height: 800 });
+    const titleEl = page.locator('#title');
+    await expect(titleEl).toHaveAttribute('title', 'Need a modern website soon for our bakery');
+    const titleOverflow = await titleEl.evaluate((el) => getComputedStyle(el).textOverflow);
+    expect(titleOverflow).toBe('ellipsis');
     const ov = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth
     );
     expect(ov).toBeLessThanOrEqual(0);
+    await page.locator('#title').focus();
+    await page.keyboard.press('Tab');
+    const focusInfo = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      return el ? { tag: el.tagName, outline: getComputedStyle(el).outlineStyle, color: getComputedStyle(el).outlineColor } : null;
+    });
+    expect(focusInfo?.outline).toBe('solid');
   });
 
   test('A7 edge cases: short input, prompt injection, empty-source re-analyse, storage quota error, empty review & 404', async ({ page }) => {
