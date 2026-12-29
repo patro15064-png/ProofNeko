@@ -17,6 +17,7 @@ dist/
 test-results/
 playwright-report/
 coverage/
+tests/qa/artifacts/
 
 # OS / Editor
 .DS_Store
