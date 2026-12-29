@@ -42,6 +42,7 @@ import { isStorageBlocked, loadCases, removeCase, saveCases, upsertCase, wipeAll
 import {
   getTurnstileToken,
   isDemoMode,
+  isServerDemoModeEnabled,
   mountTurnstile,
   resetTurnstile,
   syncDemoModeFromUrl,
@@ -1070,6 +1071,15 @@ export function initAppRouter(): void {
       if (fallbackMsg) toast(fallbackMsg);
     };
 
+    const canUseDemoServerAi = demoMode ? await isServerDemoModeEnabled() : true;
+    if (myRunId !== analysisRunSeq) return;
+    if (demoMode && !canUseDemoServerAi) {
+      const rulePts = analyzeWithRules(analysisSource, concreteType);
+      const record = makeCase(text, concreteType, false, 'rules', rulePts);
+      finish(record, 'Demo mode — bot check skipped; showing Rules only.');
+      return;
+    }
+
     const apiPromise = callAnalyzeApi(maskedText, concreteType, token, demoMode);
     const res = await apiPromise;
     if (!demoMode) resetTurnstile();
@@ -1781,6 +1791,18 @@ export function initAppRouter(): void {
         btn.disabled = true;
         btn.textContent = 'Re-analysing…';
         try {
+          if (demoMode && !(await isServerDemoModeEnabled())) {
+            cur.points = verifyPoints(analyzeWithRules(analysisSource, concrete), text);
+            cur.engine = 'rules';
+            delete cur.proofStats;
+            cur.edited = false;
+            cur.approved = '';
+            cur.before = null;
+            upsertCase(cur);
+            toast('Demo mode — bot check skipped; showing Rules only.');
+            renderReview();
+            return;
+          }
           const apiRes = await callAnalyzeApi(
             maskContactInfo(analysisSource),
             concrete,

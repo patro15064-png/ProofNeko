@@ -26,6 +26,7 @@ declare global {
 }
 
 let cachedSiteKey: string | null = null;
+let cachedDemoModeEnabled: boolean | null = null;
 let loadPromise: Promise<void> | null = null;
 let activeWidgetId: string | null = null;
 let activeContainerId: string | null = null;
@@ -87,7 +88,10 @@ export async function getTurnstileSiteKey(): Promise<string> {
   try {
     const res = await fetch('/api/health');
     if (res.ok) {
-      const data = (await res.json()) as { turnstileSiteKey?: string };
+      const data = (await res.json()) as { turnstileSiteKey?: string; demoModeEnabled?: boolean };
+      if (typeof data.demoModeEnabled === 'boolean') {
+        cachedDemoModeEnabled = data.demoModeEnabled;
+      }
       if (typeof data.turnstileSiteKey === 'string') {
         cachedSiteKey = data.turnstileSiteKey.trim();
         return cachedSiteKey;
@@ -98,6 +102,29 @@ export async function getTurnstileSiteKey(): Promise<string> {
     return '';
   }
   return '';
+}
+
+/**
+ * Checks whether the Worker explicitly opted into server-side demo AI bypass
+ * (ALLOW_DEMO_MODE=true). Returns false on production default so demo mode
+ * skips guaranteed-403 POST /api/analyze requests and avoids noisy console errors.
+ */
+export async function isServerDemoModeEnabled(): Promise<boolean> {
+  if (cachedDemoModeEnabled !== null) return cachedDemoModeEnabled;
+  try {
+    const res = await fetch('/api/health');
+    if (res.ok) {
+      const data = (await res.json()) as { turnstileSiteKey?: string; demoModeEnabled?: boolean };
+      if (typeof data.turnstileSiteKey === 'string' && cachedSiteKey === null) {
+        cachedSiteKey = data.turnstileSiteKey.trim();
+      }
+      cachedDemoModeEnabled = data.demoModeEnabled === true;
+      return cachedDemoModeEnabled;
+    }
+  } catch {
+    // Offline or unreachable — fall back cleanly to local Rules without POSTing
+  }
+  return false;
 }
 
 function loadTurnstileScript(): Promise<void> {

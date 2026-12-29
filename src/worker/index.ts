@@ -26,6 +26,7 @@ export default {
           ok: true,
           turnstileSiteKey: env.TURNSTILE_SITE_KEY || '',
           aiMode,
+          demoModeEnabled: env.ALLOW_DEMO_MODE === 'true',
         },
         200
       );

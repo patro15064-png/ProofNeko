@@ -866,6 +866,13 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
 
     // 2. Demo mode via ?demo=1 skips Turnstile widget and completes Analyse cleanly
     let sawDemoFlag = false;
+    await page.route('**/api/health', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, turnstileSiteKey: '', aiMode: 'workers-ai', demoModeEnabled: true }),
+      });
+    });
     await page.route('**/api/analyze', async (route) => {
       const body = route.request().postDataJSON() as { demo?: boolean };
       sawDemoFlag = body.demo === true;
@@ -1057,7 +1064,8 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await expect(page.locator('.snap-panel summary')).toContainText('Snapshots (10 / 10)');
     await expect(page.locator('#toast')).toContainText('oldest dropped (max 10 per case)');
 
-    // Phase 3: AI path proofStats audit line on Re-analyse + auto-snapshot
+    // Phase 3: AI path proofStats audit line on Re-analyse + auto-snapshot (non-demo path)
+    await page.evaluate(() => localStorage.removeItem('pn_demo'));
     await page.route('**/api/analyze', async (route) => {
       await route.fulfill({
         status: 200,

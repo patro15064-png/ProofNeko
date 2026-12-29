@@ -36,7 +36,12 @@ describe('Worker API & security invariants', () => {
   it('returns ok and security headers on GET /api/health', async () => {
     const res = await worker.fetch(new Request('https://proofneko.example/api/health'), makeEnv());
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, turnstileSiteKey: '', aiMode: 'groq' });
+    expect(await res.json()).toEqual({ ok: true, turnstileSiteKey: '', aiMode: 'groq', demoModeEnabled: false });
+    const demoHealth = await worker.fetch(
+      new Request('https://proofneko.example/api/health'),
+      makeEnv({ ALLOW_DEMO_MODE: 'true' })
+    );
+    expect(await demoHealth.json()).toMatchObject({ ok: true, demoModeEnabled: true });
     expect(res.headers.get('Content-Security-Policy')).not.toContain("'unsafe-eval'");
     expect(res.headers.get('Content-Security-Policy')).toContain("script-src 'self' https://challenges.cloudflare.com");
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
