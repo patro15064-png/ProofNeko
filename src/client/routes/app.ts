@@ -556,6 +556,16 @@ export function initAppRouter(): void {
   }
 
   function renderReview(): void {
+    // If localStorage was cleared externally in the same tab (e.g. DevTools), drop stale in-memory cur
+    if (!isStorageBlocked() && cur) {
+      try {
+        if (window.localStorage.getItem('pn2') === null) {
+          cur = null;
+        }
+      } catch {
+        // Storage blocked — keep in-memory case
+      }
+    }
     const c = cur || (cur = loadCases()[0] ?? null);
     if (!c) {
       setHtml(

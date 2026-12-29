@@ -13,7 +13,14 @@ export function isStorageBlocked(): boolean {
 export function loadCases(): CaseRecord[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw === null) return [...memoryCases];
+    if (raw === null) {
+      // If storage is readable and key was removed externally (e.g. localStorage.clear()), clear stale memory cache
+      if (!storageBlocked) {
+        memoryCases = [];
+        return [];
+      }
+      return [...memoryCases];
+    }
     if (raw.length > MAX_STORED_RAW_BYTES) {
       window.localStorage.removeItem(STORAGE_KEY);
       memoryCases = [];
