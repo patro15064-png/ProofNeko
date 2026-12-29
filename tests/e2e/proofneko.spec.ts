@@ -965,4 +965,23 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await page.reload();
     await expect(page.locator('.ai-lock-banner')).toHaveCount(0);
   });
+
+  test('Messy WhatsApp preset derives substantive editable title (not "[10:02 am] Client: Hi")', async ({ page }) => {
+    await page.goto('/?demo=1#/new');
+    await page.getByRole('button', { name: 'Messy WhatsApp' }).click();
+    await page.check('#ok');
+    await page.getByRole('button', { name: 'Analyse request' }).click();
+
+    const titleInput = page.locator('#title');
+    await expect(titleInput).toHaveValue('Need a modern website soon for our bakery');
+
+    // User can still edit the title manually and it persists
+    await titleInput.fill('Bakery Website Brief');
+    await page.reload();
+    await expect(page.locator('#title')).toHaveValue('Bakery Website Brief');
+
+    // Sample case title remains sensible
+    await page.goto('/#/sample');
+    await expect(page.locator('#title')).toHaveValue('Build a modern website quickly.');
+  });
 });

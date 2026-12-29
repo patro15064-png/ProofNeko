@@ -16,6 +16,7 @@ import {
 import {
   analyzeWithRules,
   checkRequestProblem,
+  deriveCaseTitle,
   detectScopeCreepWithRules,
   domainGaps,
   extractReplyWithRules,
@@ -196,7 +197,7 @@ function makeCase(
     version: 1,
     engine: manual ? 'rules' : engine,
     id: makeId(),
-    title: normalizedText.split('\n')[0]?.slice(0, 48) || 'Manual checklist',
+    title: manual && !normalizedText.trim() ? 'Manual checklist' : deriveCaseTitle(normalizedText, concrete),
     date: new Date().toLocaleDateString(),
     text: normalizedText,
     type: concrete,

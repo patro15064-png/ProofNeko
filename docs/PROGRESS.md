@@ -49,7 +49,10 @@
   - `Questions` tab **channel formatter** (`Plain`, `WhatsApp`, `Email`).
   - `Compare` tab **Scope-creep detector** backed by `POST /api/diff` (Workers AI / Groq + `extractJsonText` + `verifyScopeChanges` + safe defaults when AI leaves `impact`/`question` blank + local `detectScopeCreepWithRules` fallback + `45s` client timeout), producing quote-verified `new` / `changed` / `dropped` cards with `Add to brief` / `Add to questions` and included in text/Markdown exports.
   - Mobile 360px polish (`overflow-x: clip` on `#view`, `min-width: 0` on `.cols > *`, `overflow-wrap: anywhere` on `.pt q`), route-level reset of `briefFilter` and `answeringPointId`, and deduplicated `callDiffApi`.
-  - Deployed to `https://proofneko.patro15064.workers.dev` (Version ID `c196557f-43a5-40e8-b8ef-ae6cd62553b2`, upload 841.25 KiB / gzip 139.93 KiB, startup 25 ms).
+  - Deployed to `https://proofneko.patro15064.workers.dev` (Version ID `fb695f96-4685-4305-acc7-6b35bbf565ce`, upload 841.25 KiB / gzip 139.93 KiB, startup 51 ms).
+- **A1 — Smart case titles from chat threads:**
+  - Added `deriveCaseTitle(text, type, maxLen = 80)` in `src/shared/rules.ts` (leaves `stripLinePrefix` and quote verification untouched): strips stacked quote/timestamp/speaker prefixes (`[10:02 am]`, `(10:02)`, `Client:`, `You:`, `Me:`, etc.), skips greeting-only and `< 20`-char lines, falls back to `"{ProjectType} brief"`, trims cleanly to `<= 80` chars at a word boundary, and stays user-editable in Review.
+  - Wired into `makeCase` in `src/client/routes/app.ts`; verified with unit tests (`82/82`), local Playwright (`18/18`), and live Playwright (`Messy WhatsApp` + `sample`).
 - **A2 — Demo mode & Turnstile honesty:**
   - Added `isDemoMode()` / `syncDemoModeFromUrl()` in `src/client/ui/turnstile.ts` supporting `?demo=1` (also `#/new?demo=1`), `localStorage.pn_demo = "1"`, and `?demo=0` to clear.
   - Added server-side `ALLOW_DEMO_MODE` flag (`src/worker/security.ts`, `src/worker/analyze.ts`, `src/shared/schema.ts`); production leaves `ALLOW_DEMO_MODE` unset so arbitrary `demo: true` POSTs still return `403`, while local/staging/demo deploys with `ALLOW_DEMO_MODE=true` run the full AI path.

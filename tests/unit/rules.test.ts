@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   analyzeWithRules,
   checkRequestProblem,
+  deriveCaseTitle,
   detectScopeCreepWithRules,
   extractReplyWithRules,
   getPreFlightHints,
@@ -261,5 +262,23 @@ describe('rules.ts — fixtures, domains, and invariants', () => {
       expect(followUp.includes(c.quote)).toBe(true);
       expect(c.verified).toBe(true);
     }
+  });
+
+  it('deriveCaseTitle strips chat timestamps/speakers, skips greetings, falls back to "{Type} brief", and trims to 80 chars', () => {
+    const whatsapp = `[10:02 am] Client: Hi\n[10:03 am] Client: Need a modern website soon for our bakery\n[10:04 am] Client: Include menu, contact form, and maybe online ordering if possible`;
+    expect(deriveCaseTitle(whatsapp, 'Website')).toBe('Need a modern website soon for our bakery');
+
+    const parenAndSpeaker = `(09:15) me: hello\n(09:16) you: ok\n(09:17) client: Build an iOS booking app for our hair salon`;
+    expect(deriveCaseTitle(parenAndSpeaker, 'App')).toBe('Build an iOS booking app for our hair salon');
+
+    // Greeting-only >= 20 chars should still be skipped
+    expect(deriveCaseTitle('Thanks so much!\nOK\nGood morning', 'General')).toBe('General brief');
+    expect(deriveCaseTitle('Short chat line\nHi there', 'Website')).toBe('Website brief');
+    expect(deriveCaseTitle('Build a modern website quickly.', 'Website')).toBe('Build a modern website quickly.');
+
+    const longLine = 'We need a complete e-commerce platform with product filters, inventory sync, and multi-currency checkout by launch day.';
+    const trimmed = deriveCaseTitle(longLine, 'Website');
+    expect(trimmed.length).toBeLessThanOrEqual(80);
+    expect(trimmed.endsWith('…')).toBe(true);
   });
 });

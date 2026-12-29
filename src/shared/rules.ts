@@ -592,6 +592,46 @@ function stripLinePrefix(line: string): { text: string; isBullet: boolean } {
   return { text: cleaned, isBullet };
 }
 
+const TITLE_TIMESTAMP_RE =
+  /^\s*(?:\[[^\]]*\]|\(\d{1,2}:\d{2}[^)]*\)|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4},?\s*\d{1,2}:\d{2}\s*(?:am|pm)?\s*-?\s*|\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}\s*-?\s*|\d{1,2}:\d{2}\s*(?:am|pm)?\s*-?\s*)\s*/i;
+const TITLE_SPEAKER_RE =
+  /^(?:(?:client|you|me|customer|user|sender)\s*(?:\([^)]{1,18}\))?:\s*)/i;
+const GREETING_ONLY_RE =
+  /^(?:hi|hello|hey|yo|sup|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you|ty|thx|ok|okay|k|sure|yes|no|yep|nope|cool|great|got\s+it|sounds\s+good)[.!,\s]*$/i;
+
+/**
+ * Derive a clean, editable case title from raw request text or chat threads.
+ * Strips timestamps and speaker prefixes, skips short lines and greeting-only
+ * messages, and falls back to "{ProjectType} brief".
+ */
+export function deriveCaseTitle(text: string, type: ConcreteProjectType, maxLen = 80): string {
+  const normalized = normalizeForProof(text);
+  for (const rawLine of normalized.split('\n')) {
+    let line = rawLine.trim();
+    if (!line) continue;
+    // Peel stacked chat prefixes like "[10:02 am] Client: (10:02) ..."
+    for (let i = 0; i < 4; i++) {
+      const next = line
+        .replace(/^\s*>\s*/, '')
+        .replace(TITLE_TIMESTAMP_RE, '')
+        .replace(TITLE_SPEAKER_RE, '')
+        .replace(/^[A-Z][\w .'-]{0,24}(?:\([^)]{1,18}\))?:\s*/, '')
+        .trim();
+      if (next === line) break;
+      line = next;
+    }
+    line = line.replace(/\s+/g, ' ').trim();
+    if (!line || GREETING_ONLY_RE.test(line)) continue;
+    if (line.length < 20) continue;
+    if (line.length <= maxLen) return line;
+    const cut = line.slice(0, maxLen - 1);
+    const lastSpace = cut.lastIndexOf(' ');
+    const trimmed = lastSpace >= Math.floor(maxLen * 0.6) ? cut.slice(0, lastSpace) : cut;
+    return `${trimmed.replace(/[,;:\s-]+$/, '')}…`;
+  }
+  return `${type} brief`;
+}
+
 function formatClauseTitle(clause: string): string {
   const trimmed = clause
     .replace(/^(?:we|i)\s+(?:need|want|require)\s+(?:(?:you\s+)?to\s+)?|^(?:please|can you|could you|how\s+to)\s+/i, '')
