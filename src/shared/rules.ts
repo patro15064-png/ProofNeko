@@ -1,4 +1,4 @@
-import type { ConcreteProjectType, Point, ProjectType, ProofStats, Risk, ScopeChange } from './schema';
+import type { CaseRecord, ConcreteProjectType, Point, ProjectType, ProofStats, Risk, ScopeChange } from './schema';
 import {
   CONTRADICTION_TOPICS,
   INSTRUCTION_LIKE_RE,
@@ -632,6 +632,53 @@ export function deriveCaseTitle(text: string, type: ConcreteProjectType, maxLen 
   return `${type} brief`;
 }
 
+export interface ThreadIntakeResult {
+  isChatThread: boolean;
+  analysisText: string;
+}
+
+const SELF_SPEAKER_RE = /^(?:you|me|freelancer|myself|agent|support|team)\s*(?:\([^)]{1,18}\))?:/i;
+const CHAT_LINE_DETECT_RE =
+  /^\s*(?:(?:\[[^\]]+\]|\(\d{1,2}:\d{2}[^)]*\)|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4},?\s*\d{1,2}:\d{2}\s*(?:am|pm)?\s*-?|\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}\s*-?)\s*)?(?:(?:client|you|me|customer|user|sender)\s*:|[A-Z][\w .'-]{0,24}(?:\([^)]{1,18}\))?:\s*)/i;
+
+/**
+ * Thread-aware chat intake: detects chat threads and selects substantive
+ * Client / non-You messages for analysis while keeping the full original
+ * paste as source of truth for quote verification and the source paper.
+ */
+export function extractAnalysisText(rawText: string): ThreadIntakeResult {
+  const normalized = normalizeForProof(rawText);
+  const lines = normalized.split('\n').map((l) => l.trim()).filter(Boolean);
+  let chatLineCount = 0;
+  const substantiveClientLines: string[] = [];
+
+  for (const line of lines) {
+    if (!CHAT_LINE_DETECT_RE.test(line)) continue;
+    chatLineCount++;
+    const withoutTs = line.replace(/^\s*>\s*/, '').replace(TITLE_TIMESTAMP_RE, '').trim();
+    if (SELF_SPEAKER_RE.test(withoutTs)) continue;
+    let body = withoutTs;
+    for (let i = 0; i < 3; i++) {
+      const next = body
+        .replace(TITLE_TIMESTAMP_RE, '')
+        .replace(TITLE_SPEAKER_RE, '')
+        .replace(/^[A-Z][\w .'-]{0,24}(?:\([^)]{1,18}\))?:\s*/, '')
+        .trim();
+      if (next === body) break;
+      body = next;
+    }
+    const clean = body.replace(/\s+/g, ' ').trim();
+    if (!clean || clean.length < 6 || GREETING_ONLY_RE.test(clean)) continue;
+    substantiveClientLines.push(clean);
+  }
+
+  const isChatThread = chatLineCount >= 2;
+  if (isChatThread && substantiveClientLines.length > 0) {
+    return { isChatThread: true, analysisText: substantiveClientLines.join('\n') };
+  }
+  return { isChatThread, analysisText: normalized };
+}
+
 function formatClauseTitle(clause: string): string {
   const trimmed = clause
     .replace(/^(?:we|i)\s+(?:need|want|require)\s+(?:(?:you\s+)?to\s+)?|^(?:please|can you|could you|how\s+to)\s+/i, '')
@@ -1156,4 +1203,155 @@ export function detectScopeCreepWithRules(
   }
 
   return verifyScopeChanges(candidates, normNew, normBase);
+}
+
+export type BoundaryTone = 'casual' | 'firm' | 'formal';
+export type BoundaryChannel = 'plain' | 'whatsapp' | 'email';
+
+/**
+ * Deterministic Boundary Pack / Change Order text builder.
+ * Uses only verified case data — NEVER invents Confirmed quotes.
+ */
+export function buildBoundaryPack(
+  c: Pick<CaseRecord, 'title' | 'points' | 'scopeChanges'>,
+  tone: BoundaryTone,
+  channel: BoundaryChannel
+): string {
+  const confirmed = c.points.filter((p) => p.status === 'confirmed');
+  const unconfirmed = c.points.filter((p) => p.status === 'unclear' || p.status === 'missing');
+  const changes = c.scopeChanges ?? [];
+  const openQs = sortOpenPoints(c.points).slice(0, 5);
+
+  const intro =
+    tone === 'casual'
+      ? `Quick note to keep us aligned on "${c.title}" before moving ahead:`
+      : tone === 'firm'
+        ? `To prevent rework on "${c.title}", here is the exact scope boundary based on what we have in writing:`
+        : `Thank you for your message regarding "${c.title}". Below is a summary of the current scope boundary based on our written request:`;
+
+  const closing =
+    tone === 'casual'
+      ? 'Once we confirm the open items, we can lock this in and get rolling.'
+      : tone === 'firm'
+        ? 'Anything outside the confirmed items requires written agreement before work starts.'
+        : 'Please confirm these points in writing so we can proceed without ambiguity.';
+
+  const confirmedLines = confirmed.length
+    ? confirmed
+        .map((p) => {
+          const q = p.quotes[0] ? ` — "${p.quotes[0]}"` : '';
+          return `- ${p.title}${q}`;
+        })
+        .join('\n')
+    : '- None confirmed with verbatim quotes yet.';
+
+  const changeLines = changes.length
+    ? changes
+        .map((sc) => {
+          const kindLbl = sc.kind === 'new' ? 'New' : sc.kind === 'changed' ? 'Changed' : 'Dropped';
+          return `- [${kindLbl}] ${sc.title} — "${sc.quote}"`;
+        })
+        .join('\n')
+    : '';
+
+  const outOfScopeLines = unconfirmed.length
+    ? unconfirmed.map((p) => `- ${p.title} (${p.status === 'unclear' ? 'unclear' : 'missing'})`).join('\n')
+    : '- No unconfirmed items listed.';
+
+  const qLines = openQs.length
+    ? openQs.map((p, i) => `${i + 1}. ${p.question.replace(/\?*$/, '')}?`).join('\n')
+    : 'No open questions remaining.';
+
+  const sections = [
+    intro,
+    `In scope (Confirmed):\n${confirmedLines}`,
+    ...(changeLines ? [`Changes flagged from follow-up:\n${changeLines}`] : []),
+    `Out of scope / needs separate agreement:\n${outOfScopeLines}`,
+    `Open questions:\n${qLines}`,
+    closing,
+  ];
+
+  const body = sections.join('\n\n');
+  if (channel === 'whatsapp') {
+    return body
+      .replace(/^In scope \(Confirmed\):/m, '*In scope (Confirmed):*')
+      .replace(/^Changes flagged from follow-up:/m, '*Changes flagged from follow-up:*')
+      .replace(/^Out of scope \/ needs separate agreement:/m, '*Out of scope / needs separate agreement:*')
+      .replace(/^Open questions:/m, '*Open questions:*');
+  }
+  if (channel === 'email') {
+    return `Subject: Scope boundary — ${c.title}\n\nHi,\n\n${body}\n\nBest,`;
+  }
+  return body;
+}
+
+/**
+ * Deterministic Scope Certificate Markdown exporter.
+ * Strictly separates Confirmed (label + verbatim quote only), Unclear, and Missing.
+ */
+export function buildScopeCertificateMarkdown(
+  c: Pick<CaseRecord, 'title' | 'date' | 'type' | 'engine' | 'proofStats' | 'points' | 'approved'>
+): string {
+  const confirmed = c.points.filter((p) => p.status === 'confirmed');
+  const unclear = c.points.filter((p) => p.status === 'unclear');
+  const missing = c.points.filter((p) => p.status === 'missing');
+  const openQs = sortOpenPoints(c.points).slice(0, 10);
+
+  const engineLabel = c.engine === 'ai' ? 'AI + verified quotes' : 'Rules only';
+  const proofLine =
+    c.engine === 'ai' && c.proofStats
+      ? `Proof check: ${c.proofStats.verified} kept Confirmed · ${c.proofStats.downgraded} downgraded to Unclear`
+      : 'Proof check: rules engine · quotes still verified locally';
+
+  const confirmedBlock = confirmed.length
+    ? confirmed
+        .map((p) => `- **${p.title}** — "${p.quotes.join('" / "')}"`)
+        .join('\n')
+    : '- None.';
+
+  const unclearBlock = unclear.length
+    ? unclear
+        .map((p) => {
+          const q = p.quotes.length ? ` — "${p.quotes.join('" / "')}"` : '';
+          return `- **${p.title}**${q} (Reason: ${p.why || 'Needs clarification.'})`;
+        })
+        .join('\n')
+    : '- None.';
+
+  const missingBlock = missing.length
+    ? missing
+        .map((p) => `- **${p.title}** (Reason: ${p.why || 'The request never says this.'})`)
+        .join('\n')
+    : '- None.';
+
+  const questionsBlock = openQs.length
+    ? openQs.map((p, i) => `${i + 1}. ${p.question.replace(/\?*$/, '')}?`).join('\n')
+    : '- No open questions remaining.';
+
+  const approvalLine = c.approved
+    ? `\n## Approval\n${c.approved} — timestamped record, not a legal signature.\n`
+    : '';
+
+  return `# Scope Certificate — ${c.title}
+
+- **Date:** ${c.date}
+- **Project type:** ${c.type}
+- **Engine:** ${engineLabel}
+- **${proofLine}**
+
+## Confirmed
+${confirmedBlock}
+
+## Unclear
+${unclearBlock}
+
+## Missing
+${missingBlock}
+
+## Open questions
+${questionsBlock}
+${approvalLine}
+---
+*Disclaimer: Quote verification confirms that quoted words appear verbatim in the source text, not that they were understood correctly. This certificate is a scope record, not a legal signature or contract, and is not legal advice.*
+`;
 }

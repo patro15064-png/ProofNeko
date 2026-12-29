@@ -1,11 +1,13 @@
 import {
   ClientPayloadSchema,
   MAX_LINK_JSON_BYTES,
+  MAX_SNAPSHOTS_PER_CASE,
   MAX_TEXT_LENGTH,
   ReplyPayloadSchema,
   decodeBase64UrlJson,
   encodeBase64UrlJson,
   type CaseRecord,
+  type CaseSnapshot,
   type ClientPayload,
   type Point,
   type ProjectType,
@@ -15,10 +17,13 @@ import {
 } from '../../shared/schema';
 import {
   analyzeWithRules,
+  buildBoundaryPack,
+  buildScopeCertificateMarkdown,
   checkRequestProblem,
   deriveCaseTitle,
   detectScopeCreepWithRules,
   domainGaps,
+  extractAnalysisText,
   extractReplyWithRules,
   getPreFlightHints,
   getReadinessVerdict,
@@ -26,6 +31,8 @@ import {
   makePoint,
   resolveType,
   sortOpenPoints,
+  type BoundaryChannel,
+  type BoundaryTone,
 } from '../../shared/rules';
 import { hasContactInfo, maskContactInfo } from '../../shared/mask';
 import { isExactQuote, normalizeForProof, verifyPoints, verifyReplyUpdates, verifyScopeChanges } from '../../shared/verify';
@@ -121,6 +128,8 @@ let questionChannel: QuestionChannel = 'plain';
 let scanTimer: number | undefined;
 let selectedType: ProjectType = 'Auto';
 let analysisRunSeq = 0;
+let showDemoCallout = false;
+let snapPanelOpen = false;
 
 const countByStatus = (c: CaseRecord, s: Point['status']) =>
   c.points.filter((p) => p.status === s).length;
@@ -237,6 +246,158 @@ function buildLink(routeName: 'client' | 'reply', obj: unknown): string {
 
 function setHtml(container: HTMLElement, html: string): void {
   container.innerHTML = html;
+}
+
+function saveCaseSnapshot(c: CaseRecord, label?: string): boolean {
+  const prev = c.snapshots ? [...c.snapshots] : undefined;
+  const list = prev ? [...prev] : [];
+  const snap: CaseSnapshot = {
+    id: makeId(),
+    name: (label || `Snapshot ${new Date().toLocaleString()}`).slice(0, 160),
+    at: new Date().toLocaleString(),
+    title: c.title,
+    type: c.type,
+    engine: c.engine,
+    text: c.text,
+    points: JSON.parse(JSON.stringify(c.points)) as Point[],
+    ...(c.proofStats ? { proofStats: { ...c.proofStats } } : {}),
+    ...(c.scopeChanges ? { scopeChanges: JSON.parse(JSON.stringify(c.scopeChanges)) as ScopeChange[] } : {}),
+  };
+  let droppedOldest = false;
+  while (list.length >= MAX_SNAPSHOTS_PER_CASE) {
+    list.shift();
+    droppedOldest = true;
+  }
+  list.push(snap);
+  c.snapshots = list;
+  const saved = upsertCase(c);
+  if (!saved) {
+    if (prev) c.snapshots = prev;
+    else delete c.snapshots;
+    return false;
+  }
+  if (droppedOldest) {
+    toast(`Oldest snapshot dropped (max ${MAX_SNAPSHOTS_PER_CASE} per case).`);
+  }
+  return true;
+}
+
+function openBoundaryModal(c: CaseRecord): void {
+  const dlg = document.getElementById('dlg') as HTMLDialogElement | null;
+  if (!dlg) return;
+  let tone: BoundaryTone = 'firm';
+  let channel: BoundaryChannel = 'plain';
+
+  const draw = () => {
+    const content = buildBoundaryPack(c, tone, channel);
+    dlg.textContent = '';
+
+    const heading = document.createElement('h2');
+    heading.textContent = 'Draft boundary message';
+
+    const note = document.createElement('p');
+    note.className = 'small';
+    note.textContent = 'Deterministic template built strictly from verified case data — never invents Confirmed quotes.';
+
+    const toneRow = document.createElement('div');
+    toneRow.className = 'tabs';
+    toneRow.setAttribute('role', 'group');
+    toneRow.setAttribute('aria-label', 'Tone');
+    for (const [k, lbl] of [['casual', 'Casual'], ['firm', 'Firm'], ['formal', 'Formal']] as const) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = lbl;
+      b.setAttribute('aria-pressed', String(tone === k));
+      b.addEventListener('click', () => {
+        tone = k;
+        draw();
+      });
+      toneRow.append(b);
+    }
+
+    const chRow = document.createElement('div');
+    chRow.className = 'tabs';
+    chRow.setAttribute('role', 'group');
+    chRow.setAttribute('aria-label', 'Channel');
+    for (const [k, lbl] of [['plain', 'Plain'], ['whatsapp', 'WhatsApp'], ['email', 'Email']] as const) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = lbl;
+      b.setAttribute('aria-pressed', String(channel === k));
+      b.addEventListener('click', () => {
+        channel = k;
+        draw();
+      });
+      chRow.append(b);
+    }
+
+    const ta = document.createElement('textarea');
+    ta.rows = 12;
+    ta.value = content;
+    ta.setAttribute('aria-label', 'Boundary message text');
+
+    const acts = document.createElement('div');
+    acts.className = 'acts';
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn go';
+    copyBtn.textContent = 'Copy';
+    copyBtn.addEventListener('click', () => copyText(ta.value, 'Boundary message copied.'));
+
+    const dlBtn = document.createElement('button');
+    dlBtn.type = 'button';
+    dlBtn.textContent = 'Download .txt';
+    dlBtn.addEventListener('click', () => downloadText('scope-boundary.txt', ta.value));
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = 'Close';
+    closeBtn.addEventListener('click', () => dlg.close());
+
+    acts.append(copyBtn, dlBtn, closeBtn);
+    dlg.append(heading, note, toneRow, chRow, ta, acts);
+  };
+
+  draw();
+  if (!dlg.open) dlg.showModal();
+}
+
+function openCertificateModal(c: CaseRecord): void {
+  const dlg = document.getElementById('dlg') as HTMLDialogElement | null;
+  if (!dlg) return;
+  const md = buildScopeCertificateMarkdown(c);
+  dlg.textContent = '';
+
+  const heading = document.createElement('h2');
+  heading.textContent = 'Scope Certificate';
+
+  const pre = document.createElement('pre');
+  pre.className = 'cert-pre';
+  pre.textContent = md;
+
+  const acts = document.createElement('div');
+  acts.className = 'acts';
+
+  const dlBtn = document.createElement('button');
+  dlBtn.type = 'button';
+  dlBtn.className = 'btn go';
+  dlBtn.textContent = 'Download .md';
+  dlBtn.addEventListener('click', () => downloadText('scope-certificate.md', md));
+
+  const printBtn = document.createElement('button');
+  printBtn.type = 'button';
+  printBtn.textContent = 'Print view';
+  printBtn.addEventListener('click', () => window.print());
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.textContent = 'Close';
+  closeBtn.addEventListener('click', () => dlg.close());
+
+  acts.append(dlBtn, printBtn, closeBtn);
+  dlg.append(heading, pre, acts);
+  if (!dlg.open) dlg.showModal();
 }
 
 export function initAppRouter(): void {
@@ -396,7 +557,17 @@ export function initAppRouter(): void {
   function renderReview(): void {
     const c = cur || (cur = loadCases()[0] ?? null);
     if (!c) {
-      window.location.hash = '#/new';
+      setHtml(
+        viewEl,
+        `<div class="mid card">
+          <h1>No active case</h1>
+          <p>Open a saved case or start a new one to review quotes and open questions.</p>
+          <div class="tabs">
+            <a class="btn go" href="#/new">Start a case</a>
+            <a class="btn" href="#/cases">My cases</a>
+          </div>
+        </div>`
+      );
       return;
     }
 
@@ -494,7 +665,7 @@ export function initAppRouter(): void {
       </div>
       <p class="small">Showing ${shownCount} of ${totalOpen} open question${totalOpen === 1 ? '' : 's'}.</p>
       <textarea id="qs" rows="12" placeholder="No open questions left.">${esc(buildQuestions(c))}</textarea>
-      <div class="tabs"><button type="button" class="btn go" data-a="copyq">Copy questions</button><button type="button" data-a="speak-questions">🔊 Read questions</button></div>`;
+      <div class="tabs"><button type="button" class="btn go" data-a="copyq">Copy questions</button><button type="button" data-a="draft-boundary">Draft boundary</button><button type="button" data-a="speak-questions">🔊 Read questions</button></div>`;
     }
 
     if (tab === 'Client') {
@@ -599,6 +770,7 @@ export function initAppRouter(): void {
         <textarea id="sc-msg" rows="4" maxlength="${MAX_TEXT_LENGTH}" placeholder="e.g. Also add dark mode and push notifications, skip the blog, and move launch to next Friday."></textarea>
         <div class="tabs">
           <button type="button" class="btn go" data-a="check-scope">Check for scope creep</button>
+          <button type="button" data-a="draft-boundary">Draft boundary</button>
           ${scopeList.length ? '<button type="button" data-a="clear-scope">Clear results</button>' : ''}
         </div>
       </div>
@@ -619,8 +791,16 @@ export function initAppRouter(): void {
         <span class="engine">${c.engine === 'ai' ? 'AI + verified quotes' : 'Rules only'}</span>
       </div>
       ${
-        c.proofStats
-          ? `<p class="small proof-audit">🛡 Code proof check: ${c.proofStats.verified} verified · ${c.proofStats.downgraded} downgraded to Unclear</p>`
+        c.engine === 'ai'
+          ? `<p class="small proof-audit">Proof check: ${c.proofStats ? c.proofStats.verified : confirmedCount} kept Confirmed · ${c.proofStats ? c.proofStats.downgraded : 0} downgraded to Unclear</p>`
+          : '<p class="small proof-audit">Proof check: rules engine · quotes still verified locally</p>'
+      }
+      ${
+        showDemoCallout
+          ? `<div class="card demo-callout" role="status">
+              <p class="small"><strong>60s Demo Guide:</strong> Look at the <b>Proof check</b> line above, the top risky gaps in <b>Cost of Guessing</b>, and any green <b>Confirmed</b> quote highlighted on the paper.</p>
+              <button type="button" data-a="dismiss-demo-callout">Dismiss demo guide</button>
+            </div>`
           : ''
       }
       ${
@@ -684,12 +864,35 @@ export function initAppRouter(): void {
       ${c.aiLocked && !c.aiLockedDismissed ? '' : '<div id="turnstile-box"></div>'}
       <div class="tabs">
         <button type="button" data-a="speak-review">🔊 Read brief</button>
+        <button type="button" data-a="certificate">Export scope certificate</button>
         <button type="button" data-a="txt">Export text</button>
         <button type="button" data-a="md">Export Markdown</button>
         <button type="button" data-a="print">Save as PDF</button>
         <button type="button" data-a="approve">Mark approved</button>
         <button type="button" data-a="again">Re-analyse</button>
-      </div>`
+      </div>
+      <details class="card snap-panel"${snapPanelOpen ? ' open' : ''}>
+        <summary>Snapshots (${(c.snapshots ?? []).length} / ${MAX_SNAPSHOTS_PER_CASE})</summary>
+        <div class="tabs">
+          <button type="button" data-a="save-snap">Save snapshot</button>
+        </div>
+        ${
+          (c.snapshots ?? []).length
+            ? [...(c.snapshots ?? [])]
+                .reverse()
+                .map(
+                  (s) => `<div class="row2 snap-row">
+                    <div><b>${esc(s.name)}</b><p class="small">${esc(s.at)} · ${s.engine === 'ai' ? 'AI' : 'Rules'}</p></div>
+                    <div class="acts">
+                      <button type="button" data-snap-restore="${esc(s.id)}">Restore</button>
+                      <button type="button" data-snap-del="${esc(s.id)}">Delete</button>
+                    </div>
+                  </div>`
+                )
+                .join('')
+            : '<p class="small">No snapshots saved yet. ProofNeko also saves one automatically before Re-analyse or accepting a client reply.</p>'
+        }
+      </details>`
     );
     // Keep #/sample completely offline on load; mount Turnstile when AI lock banner or Client tab is shown
     if ((c.aiLocked && !c.aiLockedDismissed && !isDemoMode()) || (tab === 'Client' && !isDemoMode())) {
@@ -782,7 +985,7 @@ export function initAppRouter(): void {
   function renderNotFound(): void {
     setHtml(
       viewEl,
-      '<div class="mid card"><h1>Page not found</h1><p>That route does not exist in ProofNeko.</p><div class="tabs"><a class="btn go" href="#/new">Start a case</a><a class="btn" href="#top">Home</a></div></div>'
+      '<div class="mid card"><h1>Page not found</h1><p>That route does not exist in ProofNeko.</p><div class="tabs"><a class="btn go" href="#/new">Start a case</a><a class="btn" href="#/cases">My cases</a></div></div>'
     );
   }
 
@@ -830,7 +1033,9 @@ export function initAppRouter(): void {
       return;
     }
 
-    const maskedText = maskContactInfo(text);
+    const thread = extractAnalysisText(text);
+    const analysisSource = thread.analysisText;
+    const maskedText = maskContactInfo(analysisSource);
     const demoMode = isDemoMode();
     const token = demoMode ? '' : getTurnstileToken();
 
@@ -872,7 +1077,7 @@ export function initAppRouter(): void {
     if (myRunId !== analysisRunSeq) return;
 
     if (res.ok) {
-      // Re-verify against the exact original text shown to the user
+      // Re-verify against the exact FULL original text shown to the user
       const record = makeCase(text, concreteType, false, res.engine, res.points, res.proofStats);
       finish(
         record,
@@ -892,8 +1097,9 @@ export function initAppRouter(): void {
       return;
     }
 
-    // Fallback to deterministic local rules for AI failure, timeout, offline, or rate limit
-    const record = makeCase(text, concreteType, false, 'rules');
+    // Fallback to deterministic local rules (analysing client substance, verifying against full original paste)
+    const rulePts = analyzeWithRules(analysisSource, concreteType);
+    const record = makeCase(text, concreteType, false, 'rules', rulePts);
     if (res.error === 'verification_needed' && !demoMode) {
       record.aiLocked = true;
       record.aiLockedDismissed = false;
@@ -1012,6 +1218,7 @@ export function initAppRouter(): void {
     const param = parts[2];
 
     if (routeName === 'sample') {
+      showDemoCallout = false;
       cur = makeCase('Build a modern website quickly.', 'Auto', false, 'rules');
       upsertCase(cur);
       tab = 'Brief';
@@ -1021,9 +1228,29 @@ export function initAppRouter(): void {
       return;
     }
 
+    if (routeName === 'demo') {
+      try {
+        localStorage.setItem('pn_demo', '1');
+      } catch {
+        // Storage may be blocked; demo run still proceeds
+      }
+      const preset = DEMO_PRESETS[0];
+      selectedType = preset.type;
+      showDemoCallout = true;
+      renderNew();
+      const msgEl = q<HTMLTextAreaElement>('#msg');
+      const okEl = q<HTMLInputElement>('#ok');
+      if (msgEl) msgEl.value = preset.text;
+      if (okEl) okEl.checked = true;
+      updateIntakeStats();
+      void runAnalysis(false);
+      return;
+    }
+
     if (routeName === 'new' || routeName === 'cases') {
       answeringPointId = null;
       briefFilter = 'all';
+      snapPanelOpen = false;
     }
 
     switch (routeName) {
@@ -1280,6 +1507,7 @@ export function initAppRouter(): void {
       }
       const p = cur.points.find((x) => x.id === r.id);
       if (p) {
+        saveCaseSnapshot(cur, `Before accepting reply (${new Date().toLocaleTimeString()})`);
         mutateCurrent(() => {
           p.answer = r.a;
           p.status = 'added';
@@ -1482,24 +1710,73 @@ export function initAppRouter(): void {
         renderReview();
       }
     }
+    if (a === 'draft-boundary' && cur) {
+      openBoundaryModal(cur);
+    }
+    if (a === 'certificate' && cur) {
+      openCertificateModal(cur);
+    }
+    if (a === 'dismiss-demo-callout') {
+      showDemoCallout = false;
+      renderReview();
+    }
+    if (a === 'save-snap' && cur) {
+      if (saveCaseSnapshot(cur)) {
+        snapPanelOpen = true;
+        toast('Snapshot saved.');
+        renderReview();
+      }
+    }
+    if (d.snapRestore && cur) {
+      const snap = cur.snapshots?.find((s) => s.id === d.snapRestore);
+      if (snap && (await askDialog(`Restore "${snap.name}"? This replaces the current brief state.`))) {
+        cur.title = snap.title;
+        cur.type = snap.type;
+        cur.engine = snap.engine;
+        cur.text = snap.text;
+        cur.points = JSON.parse(JSON.stringify(snap.points)) as Point[];
+        if (snap.proofStats) cur.proofStats = { ...snap.proofStats };
+        else delete cur.proofStats;
+        if (snap.scopeChanges) cur.scopeChanges = JSON.parse(JSON.stringify(snap.scopeChanges)) as ScopeChange[];
+        else delete cur.scopeChanges;
+        cur.approved = '';
+        cur.before = null;
+        upsertCase(cur);
+        toast('Snapshot restored.');
+        renderReview();
+      }
+    }
+    if (d.snapDel && cur) {
+      snapPanelOpen = true;
+      cur.snapshots = (cur.snapshots ?? []).filter((s) => s.id !== d.snapDel);
+      upsertCase(cur);
+      renderReview();
+    }
     if (a === 'dismiss-ai-lock' && cur) {
       cur.aiLockedDismissed = true;
       upsertCase(cur);
       renderReview();
     }
     if ((a === 'again' || a === 'retry-verify') && cur) {
+      if (!cur.text.trim()) {
+        toast('No source text to re-analyse.');
+        return;
+      }
       const demoMode = isDemoMode();
       const tokenToSend = demoMode ? '' : getTurnstileToken();
       if (!demoMode && !tokenToSend) void mountTurnstile('turnstile-box');
       if (!cur.edited || (await askDialog('Re-analysing replaces your edits. Continue?'))) {
+        saveCaseSnapshot(cur, `Before re-analyse (${new Date().toLocaleTimeString()})`);
         const concrete = cur.type;
         const text = cur.text;
+        const thread = extractAnalysisText(text);
+        const analysisSource = thread.analysisText;
         const prevLabel = btn.textContent || 'Re-analyse';
         btn.disabled = true;
         btn.textContent = 'Re-analysing…';
         try {
           const apiRes = await callAnalyzeApi(
-            maskContactInfo(text),
+            maskContactInfo(analysisSource),
             concrete,
             tokenToSend,
             demoMode
@@ -1514,7 +1791,7 @@ export function initAppRouter(): void {
               delete cur.aiLockedDismissed;
             }
           } else {
-            cur.points = analyzeWithRules(text, concrete);
+            cur.points = verifyPoints(analyzeWithRules(analysisSource, concrete), text);
             cur.engine = 'rules';
             delete cur.proofStats;
             if (apiRes.error === 'verification_needed' && !demoMode) {

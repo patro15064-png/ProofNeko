@@ -984,4 +984,102 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
     await page.goto('/#/sample');
     await expect(page.locator('#title')).toHaveValue('Build a modern website quickly.');
   });
+
+  test('Phases 3-9: proof audit line, thread intake, empty review, boundary pack, snapshots cap/restore, scope certificate & 60s demo', async ({ page }) => {
+    test.setTimeout(60_000);
+    // Phase 5: empty #/review shows empty state with links to #/cases and #/new
+    await page.goto('/#/review');
+    await expect(page.getByRole('heading', { name: 'No active case' })).toBeVisible();
+    await expect(page.locator('#view a[href="#/cases"]')).toBeVisible();
+    await expect(page.locator('#view a[href="#/new"]')).toBeVisible();
+
+    // Unknown hash 404 links to Start a case + My cases
+    await page.goto('/#/unknown-route-xyz');
+    await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+    await expect(page.locator('#view a[href="#/cases"]')).toBeVisible();
+
+    // Phase 9: Run 60s demo from landing enables demo mode, loads Messy WhatsApp, shows callout + Phase 3 proof line + Phase 4 full source paper
+    await page.goto('/');
+    await page.getByRole('link', { name: 'Run 60s demo' }).click();
+    await expect(page.locator('#title')).toHaveValue('Need a modern website soon for our bakery');
+    await expect(page.locator('.proof-audit')).toContainText('Proof check: rules engine · quotes still verified locally');
+    await expect(page.locator('.demo-callout')).toBeVisible();
+    await expect(page.locator('#paper')).toContainText('[10:02 am] Client: Hi');
+    await page.getByRole('button', { name: 'Dismiss demo guide' }).click();
+    await expect(page.locator('.demo-callout')).toHaveCount(0);
+
+    // Phase 6: Boundary pack modal from Questions tab and Compare tab
+    await page.getByRole('button', { name: 'Questions', exact: true }).click();
+    await page.getByRole('button', { name: 'Draft boundary' }).click();
+    const dlg = page.locator('#dlg');
+    await expect(dlg).toContainText('Draft boundary message');
+    await dlg.getByRole('button', { name: 'Email' }).click();
+    await expect(dlg.locator('textarea')).toHaveValue(/^Subject: Scope boundary — /);
+    await dlg.getByRole('button', { name: 'WhatsApp' }).click();
+    await expect(dlg.locator('textarea')).toHaveValue(/\*In scope \(Confirmed\):\*/);
+    await dlg.getByRole('button', { name: 'Close' }).click();
+
+    await page.getByRole('button', { name: 'Compare', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Draft boundary' })).toBeVisible();
+
+    // Phase 8: Export scope certificate modal
+    await page.getByRole('button', { name: 'Export scope certificate' }).click();
+    await expect(dlg).toContainText('Scope Certificate');
+    await expect(dlg.locator('.cert-pre')).toContainText('## Confirmed');
+    await expect(dlg.locator('.cert-pre')).toContainText('## Unclear');
+    await expect(dlg.locator('.cert-pre')).toContainText('## Missing');
+    await dlg.getByRole('button', { name: 'Close' }).click();
+
+    // Phase 7: Snapshots — Save, edit title, Restore, and cap at 10
+    await page.locator('.snap-panel summary').click();
+    await page.getByRole('button', { name: 'Save snapshot' }).click();
+    await expect(page.locator('.snap-panel summary')).toContainText('Snapshots (1 / 10)');
+    await page.locator('#title').fill('Renamed temporarily');
+    await page.locator('[data-snap-restore]').first().click();
+    await dlg.getByRole('button', { name: 'OK' }).click();
+    await expect(page.locator('#title')).toHaveValue('Need a modern website soon for our bakery');
+
+    // Save 10 more snapshots -> capped at 10 (oldest dropped)
+    for (let i = 0; i < 10; i++) {
+      await page.getByRole('button', { name: 'Save snapshot' }).click();
+    }
+    await expect(page.locator('.snap-panel summary')).toContainText('Snapshots (10 / 10)');
+
+    // Phase 3: AI path proofStats audit line on Re-analyse + auto-snapshot
+    await page.route('**/api/analyze', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          engine: 'ai',
+          provider: 'workers-ai',
+          proofStats: { verified: 2, downgraded: 1 },
+          points: [
+            {
+              id: '00000000-0000-4000-8000-000000000099',
+              status: 'confirmed',
+              title: 'Menu and contact form',
+              quotes: ['menu, contact form'],
+              risk: 1,
+              impact: 'Stated',
+              question: 'Confirm?',
+              why: 'Verbatim',
+              answer: '',
+              done: false,
+              ask: false,
+            },
+          ],
+        }),
+      });
+    });
+    await page.getByRole('button', { name: 'Re-analyse', exact: true }).click();
+    await expect(page.locator('.proof-audit')).toContainText('Proof check: 2 kept Confirmed · 1 downgraded to Unclear');
+
+    // 360px overflow check on Review with new controls
+    await page.setViewportSize({ width: 360, height: 800 });
+    const ov = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(ov).toBeLessThanOrEqual(0);
+  });
 });

@@ -1,4 +1,4 @@
-import { MAX_STORED_RAW_BYTES, parseStoredCases, type CaseRecord } from '../../shared/schema';
+import { MAX_STORED_CASES, MAX_STORED_RAW_BYTES, parseStoredCases, type CaseRecord } from '../../shared/schema';
 import { toast } from './escape';
 
 const STORAGE_KEY = 'pn2';
@@ -37,23 +37,39 @@ export function loadCases(): CaseRecord[] {
   }
 }
 
-export function saveCases(cases: CaseRecord[]): void {
-  memoryCases = cases;
+export function saveCases(cases: CaseRecord[]): boolean {
+  const capped = cases.slice(0, MAX_STORED_CASES);
+  const serialized = JSON.stringify(capped);
+  if (serialized.length > MAX_STORED_RAW_BYTES) {
+    toast('Storage full — delete a case or snapshot before saving more.');
+    return false;
+  }
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cases));
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+    memoryCases = capped;
     storageBlocked = false;
-  } catch {
+    return true;
+  } catch (err) {
+    const isQuota =
+      err instanceof DOMException &&
+      (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED' || err.code === 22);
+    if (isQuota) {
+      toast('Storage full — delete a case or snapshot before saving more.');
+      return false;
+    }
+    memoryCases = capped;
     storageBlocked = true;
     toast('Storage is blocked. Cases last until you close this tab.');
+    return false;
   }
 }
 
-export function upsertCase(record: CaseRecord): void {
+export function upsertCase(record: CaseRecord): boolean {
   const all = loadCases();
   const idx = all.findIndex((x) => x.id === record.id);
   if (idx < 0) all.unshift(record);
   else all[idx] = record;
-  saveCases(all);
+  return saveCases(all);
 }
 
 export function removeCase(id: string): CaseRecord[] {

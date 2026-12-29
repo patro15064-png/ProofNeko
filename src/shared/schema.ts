@@ -106,6 +106,22 @@ export const ProofStatsSchema = z.object({
 });
 export type ProofStats = z.infer<typeof ProofStatsSchema>;
 
+export const MAX_SNAPSHOTS_PER_CASE = 10;
+
+export const CaseSnapshotSchema = z.object({
+  id: z.string().min(1).max(120),
+  name: z.string().min(1).max(160),
+  at: z.string().max(80),
+  title: z.string().max(200),
+  type: ConcreteProjectTypeSchema,
+  engine: EngineSchema,
+  text: z.string().max(MAX_TEXT_LENGTH),
+  points: z.array(PointSchema).max(120),
+  proofStats: ProofStatsSchema.optional(),
+  scopeChanges: z.array(ScopeChangeSchema).max(60).optional(),
+});
+export type CaseSnapshot = z.infer<typeof CaseSnapshotSchema>;
+
 export const CaseRecordSchema = z.object({
   version: z.literal(1).default(1),
   engine: EngineSchema.default('rules'),
@@ -121,6 +137,7 @@ export const CaseRecordSchema = z.object({
   reply: ReplyPayloadSchema.nullable().default(null),
   proofStats: ProofStatsSchema.optional(),
   scopeChanges: z.array(ScopeChangeSchema).max(60).optional(),
+  snapshots: z.array(CaseSnapshotSchema).max(MAX_SNAPSHOTS_PER_CASE).optional(),
   aiLocked: z.boolean().optional(),
   aiLockedDismissed: z.boolean().optional(),
 });

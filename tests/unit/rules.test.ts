@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyzeWithRules,
+  buildBoundaryPack,
+  buildScopeCertificateMarkdown,
   checkRequestProblem,
   deriveCaseTitle,
   detectScopeCreepWithRules,
+  extractAnalysisText,
   extractReplyWithRules,
   getPreFlightHints,
   getReadinessVerdict,
@@ -280,5 +283,147 @@ describe('rules.ts — fixtures, domains, and invariants', () => {
     const trimmed = deriveCaseTitle(longLine, 'Website');
     expect(trimmed.length).toBeLessThanOrEqual(80);
     expect(trimmed.endsWith('…')).toBe(true);
+  });
+
+  it('extractAnalysisText selects substantive Client/non-You lines from chat threads and falls back otherwise', () => {
+    const thread = [
+      '[10:01 am] Client: Hi',
+      '[10:02 am] You: Hey! What are we building?',
+      '[10:03 am] Client: Need a bakery website with menu and contact form.',
+      '[10:04 am] Me: Sounds good, thanks!',
+      '[10:05 am] Client: Launch target is 2027-04-01.',
+    ].join('\n');
+    const res = extractAnalysisText(thread);
+    expect(res.isChatThread).toBe(true);
+    expect(res.analysisText).toContain('bakery website with menu');
+    expect(res.analysisText).toContain('2027-04-01');
+    expect(res.analysisText).not.toContain('What are we building');
+    expect(res.analysisText).not.toMatch(/^Hi$/m);
+
+    const plain = 'Build a portfolio website with a contact page.';
+    expect(extractAnalysisText(plain)).toEqual({ isChatThread: false, analysisText: plain });
+  });
+
+  it('handles greeting-only input gracefully in analyzeWithRules without Confirmed points or throw', () => {
+    const greeting = 'Hello hi hey, good morning, thanks ok okay!';
+    const pts = analyzeWithRules(greeting, 'General');
+    expect(pts.filter((p) => p.status === 'confirmed')).toHaveLength(0);
+    expect(pts.some((p) => p.status === 'missing')).toBe(true);
+  });
+
+  it('buildBoundaryPack generates deterministic tone/channel output using only verified quotes', () => {
+    const mockCase = {
+      title: 'Bakery site',
+      points: [
+        {
+          id: '1',
+          status: 'confirmed' as const,
+          title: 'Contact form',
+          quotes: ['include a contact form'],
+          risk: 1 as const,
+          impact: 'Stated',
+          question: 'Confirm?',
+          why: 'Exact match',
+          answer: '',
+          done: false,
+          ask: false,
+        },
+        {
+          id: '2',
+          status: 'missing' as const,
+          title: 'Deadline',
+          quotes: [],
+          risk: 2 as const,
+          impact: 'Schedule unknown',
+          question: 'What exact date do you need it by',
+          why: 'Not stated',
+          answer: '',
+          done: false,
+          ask: false,
+        },
+      ],
+      scopeChanges: [
+        {
+          id: 'sc1',
+          kind: 'new' as const,
+          title: 'Online ordering',
+          quote: 'add online ordering',
+          beforeQuote: '',
+          risk: 2 as const,
+          impact: 'Extra scope',
+          question: 'Include online ordering?',
+          verified: true,
+          addedToBrief: false,
+        },
+      ],
+    };
+
+    const emailFirm = buildBoundaryPack(mockCase, 'firm', 'email');
+    expect(emailFirm).toContain('Subject: Scope boundary — Bakery site');
+    expect(emailFirm).toContain('include a contact form');
+    expect(emailFirm).toContain('[New] Online ordering — "add online ordering"');
+    expect(emailFirm).toContain('What exact date do you need it by?');
+
+    const waCasual = buildBoundaryPack(mockCase, 'casual', 'whatsapp');
+    expect(waCasual).toContain('*In scope (Confirmed):*');
+    expect(waCasual).toContain('Quick note');
+    expect(waCasual).not.toContain('Subject:');
+  });
+
+  it('buildScopeCertificateMarkdown strictly separates Confirmed, Unclear, and Missing with honest disclaimer', () => {
+    const md = buildScopeCertificateMarkdown({
+      title: 'Bakery site',
+      date: '12/29/2026',
+      type: 'Website',
+      engine: 'ai',
+      proofStats: { verified: 1, downgraded: 1 },
+      approved: '12/29/2026, 9:00 AM',
+      points: [
+        {
+          id: '1',
+          status: 'confirmed',
+          title: 'Contact form',
+          quotes: ['include a contact form'],
+          risk: 1,
+          impact: 'Stated',
+          question: 'Confirm?',
+          why: 'Verbatim',
+          answer: '',
+          done: false,
+          ask: false,
+        },
+        {
+          id: '2',
+          status: 'unclear',
+          title: 'Modern look',
+          quotes: ['modern'],
+          risk: 2,
+          impact: 'Subjective',
+          question: 'Share an example?',
+          why: 'Downgraded: vague wording',
+          answer: '',
+          done: false,
+          ask: false,
+        },
+        {
+          id: '3',
+          status: 'missing',
+          title: 'Content owner',
+          quotes: [],
+          risk: 3,
+          impact: 'Launch blocked',
+          question: 'Who provides text?',
+          why: 'The request never says this.',
+          answer: '',
+          done: false,
+          ask: false,
+        },
+      ],
+    });
+    expect(md).toContain('Proof check: 1 kept Confirmed · 1 downgraded to Unclear');
+    expect(md).toContain('## Confirmed\n- **Contact form** — "include a contact form"');
+    expect(md).toContain('## Unclear\n- **Modern look** — "modern" (Reason: Downgraded: vague wording)');
+    expect(md).toContain('## Missing\n- **Content owner** (Reason: The request never says this.)');
+    expect(md).toContain('timestamped record, not a legal signature');
   });
 });

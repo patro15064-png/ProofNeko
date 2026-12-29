@@ -8,7 +8,7 @@
 - [x] Phase 4: Reply loop and links (F9, F10, F11 + E2E test)
 - [x] Phase 5: Security gate (`security-gate` + `security-auditor` + all 2 medium / 6 low fixes)
 - [x] Phase 6: Deploy and live QA (`https://proofneko.patro15064.workers.dev`)
-- [ ] Phase 7: Submission docs and final report (**HOLD per user request — waiting for additional features**)
+- [x] Phase 7: Submission docs and final report (`docs/SUBMISSION.md` + 60s demo path)
 
 ## Phase 0: Repository and guardrails
 - **Done:** Created public repo `https://github.com/patro15064-png/ProofNeko`, saved `docs/PRD.md`, copied `design/source.html` untouched, initialised Git (`main`) with GitHub no-reply email, added `.gitignore`, `.gitleaks.toml`, `AGENTS.md`, `README.md`, `docs/DECISIONS.md`, audited third-party skills + project skills, read-only subagents, safety hooks, installed Gitleaks 8.30.1.
@@ -49,7 +49,17 @@
   - `Questions` tab **channel formatter** (`Plain`, `WhatsApp`, `Email`).
   - `Compare` tab **Scope-creep detector** backed by `POST /api/diff` (Workers AI / Groq + `extractJsonText` + `verifyScopeChanges` + safe defaults when AI leaves `impact`/`question` blank + local `detectScopeCreepWithRules` fallback + `45s` client timeout), producing quote-verified `new` / `changed` / `dropped` cards with `Add to brief` / `Add to questions` and included in text/Markdown exports.
   - Mobile 360px polish (`overflow-x: clip` on `#view`, `min-width: 0` on `.cols > *`, `overflow-wrap: anywhere` on `.pt q`), route-level reset of `briefFilter` and `answeringPointId`, and deduplicated `callDiffApi`.
-  - Deployed to `https://proofneko.patro15064.workers.dev` (Version ID `fb695f96-4685-4305-acc7-6b35bbf565ce`, upload 841.25 KiB / gzip 139.93 KiB, startup 51 ms).
+  - Deployed to `https://proofneko.patro15064.workers.dev` (Version ID `e0742707-fd96-4d6f-95e3-5bda5520c42a`, upload 841.89 KiB / gzip 140.01 KiB, startup 52 ms).
+- **Skills Pack Phases 0–9:**
+  - Installed `.agents/skills/proofneko-*` (13 skills) and verified theme tokens (Phase 0), demo mode + persistent AI-locked banner (Phase 1), smart chat titles (Phase 2).
+  - Phase 3: Always-visible **Proof check** audit line on `#/review` for both AI (`Proof check: {X} kept Confirmed · {Y} downgraded to Unclear`) and Rules (`Proof check: rules engine · quotes still verified locally`), refreshed on Re-analyse.
+  - Phase 4: Thread-aware chat intake (`extractAnalysisText` in `src/shared/rules.ts`) sends substantive Client/non-You lines for analysis while keeping the full original paste as source of truth for quote verification, source paper highlights, and titles.
+  - Phase 5: Empty `#/review` panel (`#cases` + `#new`), 404 links (`Start a case` + `My cases`), empty-source Re-analyse guard, `localStorage` quota/cap-safe `saveCases` returning `boolean` (`"Storage full — delete a case or snapshot before saving more."`), mobile `#title` clamp/wrap, greeting-only `analyzeWithRules` safety.
+  - Phase 6: Deterministic **Draft boundary** modal (`Questions` & `Compare` tabs only) with Tone (`Casual`/`Firm`/`Formal`), Channel (`Plain`/`WhatsApp`/`Email`), verbatim Confirmed quotes, flagged scope changes, out-of-scope items, max 5 open questions, `Copy`, `Download .txt`, `Close`.
+  - Phase 7: Local per-case **Snapshots** (`CaseSnapshotSchema`, max 10/case dropping oldest with toast, auto-snapshot before Re-analyse and before accepting client reply, Save/Restore/Delete, panel stays open on save/delete, respects 2 MB / 200 case caps).
+  - Phase 8: **Export scope certificate** modal & Markdown download (`buildScopeCertificateMarkdown`) strictly separating Confirmed (label + quote only), Unclear, and Missing, plus print CSS hiding chrome/rain.
+  - Phase 9: Landing **Run 60s demo** (`#/demo`) enabling demo mode, loading `Messy WhatsApp`, running real analysis, and showing a dismissible demo guide callout; wrote `docs/SUBMISSION.md`.
+  - Evidence: `typecheck` + `tsc -p tsconfig.worker.json` exit `0`; `test:unit` **86/86 passed**; local Playwright **19/19 passed** (`2.0m`); `gitleaks` **12 commits, no leaks found**.
 - **A1 — Smart case titles from chat threads:**
   - Added `deriveCaseTitle(text, type, maxLen = 80)` in `src/shared/rules.ts` (leaves `stripLinePrefix` and quote verification untouched): strips stacked quote/timestamp/speaker prefixes (`[10:02 am]`, `(10:02)`, `Client:`, `You:`, `Me:`, etc.), skips greeting-only and `< 20`-char lines, falls back to `"{ProjectType} brief"`, trims cleanly to `<= 80` chars at a word boundary, and stays user-editable in Review.
   - Wired into `makeCase` in `src/client/routes/app.ts`; verified with unit tests (`82/82`), local Playwright (`18/18`), and live Playwright (`Messy WhatsApp` + `sample`).
