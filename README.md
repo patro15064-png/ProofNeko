@@ -6,7 +6,7 @@
 
 ### **No proof, no “Confirmed”.**
 
-**Turn messy client messages, emails, PDFs, Word docs, photos, and voice notes into a quote-verified project brief — before you guess and build the wrong thing.**
+**AI proposes, code verifies quotes, human decides.** Turn messy client messages, emails, PDFs, Word docs, photos, and voice notes into a quote-verified project brief — before you guess and build the wrong thing.
 
 **Live App:** [https://proofneko.patro15064.workers.dev](https://proofneko.patro15064.workers.dev) · **60s Demo:** [Run 60s demo](https://proofneko.patro15064.workers.dev/?demo=1#/new) · **Repo:** [patro15064-png/ProofNeko](https://github.com/patro15064-png/ProofNeko)
 
@@ -125,18 +125,21 @@ All screenshots below were captured directly from the live production deployment
 
 ### 📋 3. Five-Tab Review Workspace (`#/review`)
 - **Persistent Proof Header:** editable title (2-line ellipsis + tooltip), **Readiness verdict** (`Not ready to start` / `Needs clarification` / `Ready to confirm`), separate status chips (`Confirmed`, `Added`, `Unclear`, `Missing`), domain + engine badges, always-visible **Proof check** audit line, and **Scope settled** meter.
-- **Cost of Guessing:** prioritizes unresolved high-risk gaps and conflicts before work starts.
-- **Highlighted Source Paper:** clicking any highlight jumps to the linked card and vice versa.
-- **Brief tab:** status filter pills (`All`, `Open`, `Confirmed`, `Unclear`, `Missing`, `Added`), card `Why this label`, inline **`Answer it myself`** editor (`Save answer`, `Cancel`, `Ctrl/Cmd+Enter`), `Add to questions`, `Edit`, `Delete`.
+- **Rework Prevented Scorecard (`Cost of Guessing`):** deterministic breakdown (`Confirmed`, `Unclear`, `Missing`, `High-risk open`) highlighting how many silent guesses and likely rework items were caught before starting.
+- **Highlighted Source Paper + Proof Heat Legend:** source paper legend (`Green = Confirmed quote`, `Amber = Unclear term`) where clicking or keyboard-activating any highlight resets filters and jumps directly to its Brief card.
+- **Brief tab & Assumption Ledger:** status filter pills (`All`, `Open`, `Confirmed`, `Unclear`, `Missing`, `Added`), card `Why this label`, inline **`Answer it myself`** editor (`Save answer`, `Cancel`, `Ctrl/Cmd+Enter`) storing manual fills as editable/removable **Assumptions** badged **`Assumption — not in source`** (never promoted to `Confirmed`, and kept strictly separate from `Confirmed` in Boundary Pack and Scope Certificate), plus `Add to questions`, `Edit`, `Delete`.
 - **Checklist tab:** tracks agreed scope items interactively.
 - **Questions tab:** prioritized client questions formatted for **`Plain`**, **`WhatsApp`**, or **`Email`**, copy button, and **`Draft boundary`** entry point.
-- **Client tab:** shareable client link generator (warns clearly *"cannot be revoked"*, contact info masked), **Client reply link import** (*"Client reply, not identity verified"*), and **pasted reply extraction** (`POST /api/reply` + local fallback) that only proposes verbatim-verified answers.
+- **Client tab & Client Reply Proof Diff (`Verify reply`):** shareable client link generator (warns clearly *"cannot be revoked"*, contact info masked), **Client reply link import** (*"Client reply, not identity verified"*), and deterministic **`Verify reply`** proof diff persisted in `pn2` showing **Newly supported** (never auto-promoted without `verify.ts` checks), **Still open**, and **Contradicts prior Confirmed** (side-by-side prior + reply quotes), plus optional AI reply extraction.
 - **Compare tab:** before/after change tracking plus the **Scope-Creep Detector** (`POST /api/diff` + local `detectScopeCreepWithRules`) flagging **`New`**, **`Changed`**, and **`Dropped`** items with verbatim quotes, `Add to brief`, `Add to questions`, and **`Draft boundary`**.
 
-### 🛡️ 4. Exports, Version History & Safety
-- **Draft Boundary Modal** (from `Questions` & `Compare` tabs only): `Casual` / `Firm` / `Formal` × `Plain` / `WhatsApp` / `Email`, includes in-scope Confirmed quotes, flagged scope changes, out-of-scope items, max 5 open questions, `Copy`, `Download .txt`.
-- **Scope Certificate** (`Export scope certificate`): Markdown download + print-friendly modal view (hides rain, chrome, and page backdrop under `@media print`) strictly separating `Confirmed`, `Unclear`, and `Missing`, plus approval timestamp (`"timestamped record, not a legal signature"`) and honest disclaimer.
-- **Local Per-Case Snapshots** (max 10 per case, drops oldest with toast notice): manual Save/Restore/Delete plus **auto-snapshots before Re-analyse and before accepting a client reply**.
+### 🛡️ 4. Exports, Sharing, Scope Freeze & Safety
+- **Draft Boundary Modal** (from `Questions` & `Compare` tabs only): `Casual` / `Firm` / `Formal` × `Plain` / `WhatsApp` / `Email`, includes in-scope Confirmed quotes, separate **Assumptions (not in client source)**, flagged scope changes, out-of-scope items, max 5 open questions, `Copy`, `Download .txt`.
+- **Scope Certificate** (`Export scope certificate`): Markdown download + print-friendly modal view (hides rain, chrome, and page backdrop under `@media print`) strictly separating `Confirmed`, `Assumptions (not in source)`, `Unclear`, and `Missing`, plus scope freeze/approval timestamp and honest disclaimer.
+- **Download Send Pack (`Download send pack`):** one-click combined Markdown export (`send-pack.md`) containing the Scope Certificate, Open Questions, and current Boundary Message (using only real verified quotes, never invoking any send API).
+- **Read-Only Masked Share Link (`Share read-only link`):** copies a same-origin `#/share/...` URL with emails/phones masked and without raw sensitive dumps; renders a strictly read-only brief view that never overwrites the viewer's `localStorage` cases.
+- **Scope Freeze on Mark Approved:** clicking **Mark approved** records a freeze timestamp on the case and automatically creates an immutable **Scope freeze** snapshot (using the 10-snapshot cap logic), echoed in certificates and send packs (`Scope frozen at {time}; timestamped record, not a legal signature`) while preserving the frozen snapshot across later edits.
+- **Local Per-Case Snapshots** (max 10 per case, drops oldest with toast notice): manual Save/Restore/Delete plus **auto-snapshots before Re-analyse, accepting a client reply, or Mark approved**.
 - **Case Management (`#/cases`)**: list, open, delete with Undo, Delete all, and explicit quota/cap errors (`200` cases / `2 MB` in `localStorage` key `pn2` — never silent corruption).
 - **Controlled Demo Mode & Honest Bot-Check Banner**: `?demo=1` / `localStorage.pn_demo="1"` skips the widget cleanly (and calls `/api/health`'s `demoModeEnabled` flag to avoid guaranteed `403` console errors). Outside demo mode, failed verification shows a persistent, dismissible **`AI locked — complete verification for quote-verified analysis`** banner with the Turnstile widget and **Retry verification & re-analyse**.
 - **Edge-Case Recovery**: empty `#/review` guide (`My cases` + `New case`), friendly `#/404` page, empty-source Re-analyse guard, and same-tab `localStorage.clear()` state reset.
@@ -222,8 +225,8 @@ ProofNeko wasn't built in one prompt and left untested — it was hardened throu
 | Check | Result |
 | :--- | :--- |
 | TypeScript (`tsc --noEmit` & `tsconfig.worker.json`) | **Exit `0`** |
-| Unit tests (`vitest run`) | **86 / 86 passed** (5 files: `mask`, `verify`, `rules`, `schema`, `worker`) |
-| Playwright E2E (`npm run test:e2e`, local `wrangler dev`) | **20 / 20 passed** (`54.1s`) |
+| Unit tests (`vitest run`) | **88 / 88 passed** (5 files: `mask`, `verify`, `rules`, `schema`, `worker`) |
+| Playwright E2E (`npm run test:e2e`, local `wrangler dev`) | **21 / 21 passed** (covering core flows, A1–A8, B1–B6, F1–F7, and `360px` responsiveness) |
 | Multi-format real-browser suite (Batches 4–10) | **350 / 350 passed** (`50/50` first try on unseen Batch 10) |
 | Production build (`vite build`) | **Clean** (zero errors, lazy-loaded PDF/DOCX chunks) |
 | Secret scan (`gitleaks detect`) | **0 leaks found** (25 commits scanned) |
@@ -255,6 +258,10 @@ npm run worker:dev
 
 # 5. Run Playwright E2E suite against local wrangler dev
 npm run test:e2e
+
+# 6. Verify Worker bundle & deploy to Cloudflare Workers
+npm run worker:dry-run
+npx wrangler deploy
 ```
 
 ### Repository Layout

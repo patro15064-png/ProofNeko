@@ -4,6 +4,7 @@ import {
   MAX_SNAPSHOTS_PER_CASE,
   MAX_TEXT_LENGTH,
   ReplyPayloadSchema,
+  SharePayloadSchema,
   decodeBase64UrlJson,
   encodeBase64UrlJson,
   type CaseRecord,
@@ -14,11 +15,13 @@ import {
   type ProofStats,
   type ReplyPayload,
   type ScopeChange,
+  type SharePayload,
 } from '../../shared/schema';
 import {
   analyzeWithRules,
   buildBoundaryPack,
   buildScopeCertificateMarkdown,
+  buildSendPackMarkdown,
   checkRequestProblem,
   deriveCaseTitle,
   detectScopeCreepWithRules,
@@ -31,6 +34,7 @@ import {
   makePoint,
   resolveType,
   sortOpenPoints,
+  verifyReplyAgainstBrief,
   type BoundaryChannel,
   type BoundaryTone,
 } from '../../shared/rules';
@@ -240,7 +244,52 @@ function makeClientPayload(c: CaseRecord): ClientPayload {
   return payload;
 }
 
-function buildLink(routeName: 'client' | 'reply', obj: unknown): string {
+function makeSharePayload(c: CaseRecord): SharePayload {
+  const confirmedCount = c.points.filter((p) => p.status === 'confirmed').length;
+  const downgradedCount = c.points.filter((p) => p.status === 'unclear' && p.why.startsWith('Downgraded:')).length;
+  const proofLine =
+    c.engine === 'ai'
+      ? `Proof check: ${c.proofStats ? c.proofStats.verified : confirmedCount} kept Confirmed · ${c.proofStats ? c.proofStats.downgraded : downgradedCount} downgraded to Unclear`
+      : 'Proof check: rules engine · quotes still verified locally';
+
+  const payload: SharePayload = {
+    v: 1,
+    title: maskContactInfo(c.title).slice(0, 200),
+    date: c.date.slice(0, 80),
+    type: c.type,
+    engine: c.engine,
+    proofLine: proofLine.slice(0, 200),
+    confirmed: c.points
+      .filter((p) => p.status === 'confirmed')
+      .map((p) => ({
+        title: maskContactInfo(p.title).slice(0, 300),
+        quote: maskContactInfo(p.quotes[0] ?? '').slice(0, 500),
+      }))
+      .slice(0, 50),
+    assumptions: c.points
+      .filter((p) => p.status !== 'confirmed' && (Boolean(p.isAssumption) || (p.status === 'added' && Boolean(p.answer))))
+      .map((p) => ({
+        title: maskContactInfo(p.title).slice(0, 300),
+        answer: maskContactInfo(p.answer).slice(0, 500),
+      }))
+      .slice(0, 30),
+    questions: sortOpenPoints(c.points)
+      .slice(0, 15)
+      .map((p) => maskContactInfo(p.question).slice(0, 400)),
+    ...(c.approved ? { approved: c.approved.slice(0, 120) } : {}),
+    ...(c.scopeFrozenAt ? { scopeFrozenAt: c.scopeFrozenAt.slice(0, 80) } : {}),
+  };
+
+  while (JSON.stringify(payload).length > MAX_LINK_JSON_BYTES && payload.confirmed.length > 0) {
+    payload.confirmed.pop();
+  }
+  while (JSON.stringify(payload).length > MAX_LINK_JSON_BYTES && payload.questions.length > 0) {
+    payload.questions.pop();
+  }
+  return payload;
+}
+
+function buildLink(routeName: 'client' | 'reply' | 'share', obj: unknown): string {
   const base = window.location.href.split('#')[0] ?? '';
   return `${base}#/${routeName}/${encodeBase64UrlJson(obj)}`;
 }
@@ -249,7 +298,11 @@ function setHtml(container: HTMLElement, html: string): void {
   container.innerHTML = html;
 }
 
-function saveCaseSnapshot(c: CaseRecord, label?: string): { ok: boolean; droppedOldest: boolean } {
+function saveCaseSnapshot(
+  c: CaseRecord,
+  label?: string,
+  isScopeFreeze = false
+): { ok: boolean; droppedOldest: boolean } {
   const prev = c.snapshots ? [...c.snapshots] : undefined;
   const list = prev ? [...prev] : [];
   const snap: CaseSnapshot = {
@@ -263,6 +316,7 @@ function saveCaseSnapshot(c: CaseRecord, label?: string): { ok: boolean; dropped
     points: JSON.parse(JSON.stringify(c.points)) as Point[],
     ...(c.proofStats ? { proofStats: { ...c.proofStats } } : {}),
     ...(c.scopeChanges ? { scopeChanges: JSON.parse(JSON.stringify(c.scopeChanges)) as ScopeChange[] } : {}),
+    ...(isScopeFreeze ? { isScopeFreeze: true } : {}),
   };
   let droppedOldest = false;
   while (list.length >= MAX_SNAPSHOTS_PER_CASE) {
@@ -547,7 +601,9 @@ export function initAppRouter(): void {
         .filter((m) => m.start <= a && m.end > a)
         .sort((x, y) => x.end - x.start - (y.end - y.start))[0];
       if (match) {
-        out.push(`<mark class="${esc(match.point.status)}" data-q="${esc(match.point.id)}">${seg}</mark>`);
+        out.push(
+          `<mark class="${esc(match.point.status)}" data-q="${esc(match.point.id)}" tabindex="0" role="button">${seg}</mark>`
+        );
       } else {
         out.push(seg);
       }
@@ -628,8 +684,12 @@ export function initAppRouter(): void {
                   </div>
                 </div>`
               : '';
-            return `<article class="card pt ${esc(p.status)}" data-p="${esc(p.id)}">
-              <b>${LABEL[p.status]}${p.status === 'missing' || p.status === 'unclear' ? ` · ${RISK[p.risk]} risk` : ''}</b>
+            const assumptionBadge =
+              p.isAssumption && p.status !== 'confirmed'
+                ? '<span class="assumption-badge">Assumption — not in source</span>'
+                : '';
+            return `<article class="card pt ${esc(p.status)}" data-p="${esc(p.id)}" tabindex="-1">
+              <b>${LABEL[p.status]}${p.status === 'missing' || p.status === 'unclear' ? ` · ${RISK[p.risk]} risk` : ''}</b>${assumptionBadge}
               <h3>${esc(p.title)}</h3>
               ${p.quotes.map((x) => `<q>${esc(x)}</q>`).join(' ') || '<p class="small">No quote in the source.</p>'}
               <p>${p.answer ? `Answer: ${esc(p.answer)}` : p.status === 'confirmed' ? '' : `To be confirmed. ${esc(p.impact)}.`}</p>
@@ -637,6 +697,7 @@ export function initAppRouter(): void {
               ${inlineForm}
               <div class="acts">
                 <button type="button" data-act="answer">Answer it myself</button>
+                ${p.isAssumption ? '<button type="button" data-act="clear-assumption">Clear assumption</button>' : ''}
                 <button type="button" data-act="ask">${p.ask ? 'In questions' : 'Add to questions'}</button>
                 <button type="button" data-act="edit">Edit</button>
                 <button type="button" data-act="del">Delete</button>
@@ -714,6 +775,55 @@ export function initAppRouter(): void {
           </div>`
         : '';
 
+      const diffObj = c.replyDiff;
+      const replyDiffHtml = diffObj
+        ? `<div class="card" aria-label="Reply proof diff">
+            <h3>Reply proof diff</h3>
+            <p class="small">Checked ${esc(diffObj.at)} · Quotes verified locally against the pasted reply (never auto-promoted to Confirmed).</p>
+            <div class="reply-diff-block">
+              <b>Newly supported (${diffObj.newlySupported.length})</b>
+              ${
+                diffObj.newlySupported.length
+                  ? diffObj.newlySupported
+                      .map(
+                        (item, i) => `<div class="reply-diff-item">
+                          <p><b>${esc(item.pointTitle)}</b><br><q>“${esc(item.quote)}”</q></p>
+                          <p class="small">${esc(item.reason)}</p>
+                          <div class="acts"><button type="button" data-rd-add="${i}">Save as Added</button></div>
+                        </div>`
+                      )
+                      .join('')
+                  : '<p class="small">No open items supported by verbatim reply quotes.</p>'
+              }
+            </div>
+            <div class="reply-diff-block">
+              <b>Still open (${diffObj.stillOpen.length})</b>
+              ${
+                diffObj.stillOpen.length
+                  ? diffObj.stillOpen.map((t) => `<p class="small">• ${esc(t)}</p>`).join('')
+                  : '<p class="small">None remaining.</p>'
+              }
+            </div>
+            <div class="reply-diff-block">
+              <b>Contradicts prior Confirmed (${diffObj.contradictsConfirmed.length})</b>
+              ${
+                diffObj.contradictsConfirmed.length
+                  ? diffObj.contradictsConfirmed
+                      .map(
+                        (cd, i) => `<div class="warn reply-diff-item">
+                          <p><b>${esc(cd.pointTitle)}</b> (${esc(cd.topic)})</p>
+                          <p class="small">Prior Confirmed quote: “${esc(cd.priorQuote)}”</p>
+                          <p class="small">Reply quote: “${esc(cd.replyQuote)}”</p>
+                          <div class="acts"><button type="button" data-rd-flag="${i}">Flag as Unclear</button></div>
+                        </div>`
+                      )
+                      .join('')
+                  : '<p class="small">No contradictions against prior Confirmed items.</p>'
+              }
+            </div>
+          </div>`
+        : '';
+
       body = `<div class="card">
           <h3>Ask the client</h3>
           <p class="warn">Warning: anyone holding the client link can read its contents, and the link cannot be revoked once sent. Emails and phone numbers are masked in the link payload, but names and other details are not caught.</p>
@@ -727,10 +837,14 @@ export function initAppRouter(): void {
           <button type="button" data-a="import">Import reply link</button>
           <hr style="border:0;border-top:1px dashed #374151;margin:18px 0">
           <label for="rt">Or paste the client’s reply text</label>
-          <textarea id="rt" rows="4" maxlength="${MAX_TEXT_LENGTH}" placeholder="Paste what the client wrote back (e.g. from email or WhatsApp)..."></textarea>
-          <p class="small">Reply text is masked for emails/phones and analysed by AI through our server to match answers with verbatim quotes (with local quote matching as fallback).</p>
-          <button type="button" data-a="parse-reply">Extract answers from reply text</button>
+          <textarea id="rt" rows="4" maxlength="${MAX_TEXT_LENGTH}" placeholder="Paste what the client wrote back (e.g. from email or WhatsApp)...">${esc(diffObj?.replyText ?? '')}</textarea>
+          <p class="small">Reply text is masked for emails/phones and checked against your brief with local verbatim quote rules (AI extraction also available when verified).</p>
+          <div class="tabs">
+            <button type="button" class="btn go" data-a="verify-reply">Verify reply</button>
+            <button type="button" data-a="parse-reply">Extract answers from reply text</button>
+          </div>
         </div>
+        ${replyDiffHtml}
         ${replyHtml}`;
     }
 
@@ -831,21 +945,33 @@ export function initAppRouter(): void {
       <div class="meter"><i style="transform:scaleX(${settled / (c.points.length || 1)})"></i></div>
       ${
         c.approved
-          ? `<div class="seal">🐾 Approved</div><p class="small">${esc(c.approved)}. A record, not a legal signature.</p>`
-          : ''
+          ? `<div class="seal">🐾 Approved</div><p class="small">${esc(c.approved)}${c.scopeFrozenAt ? ` · Scope frozen at ${esc(c.scopeFrozenAt)}` : ''}. A timestamped record, not a legal signature.</p>`
+          : c.scopeFrozenAt
+            ? `<p class="small">Previous scope freeze at ${esc(c.scopeFrozenAt)} is preserved in Snapshots.</p>`
+            : ''
       }
       <section class="card" aria-label="Cost of guessing">
         <div class="row2">
           <div>
-            <p class="small">COST OF GUESSING</p>
+            <p class="small">COST OF GUESSING · REWORK PREVENTED SCORECARD</p>
             <h3>Resolve the risky gaps first</h3>
-            <p class="small">A prioritisation aid based on the open decisions in this brief.</p>
+            <p class="small">${
+              openSorted.length > 0
+                ? `These ${openSorted.length} open item${openSorted.length === 1 ? '' : 's'} (${openSorted.filter((p) => p.risk === 3).length} high risk) would have been silent guesses and likely rework risk if assumed without written proof.`
+                : '0 open gaps — no silent guesses remaining in this brief.'
+            }</p>
           </div>
           <div class="tabs">
             <span class="risk-high">${openSorted.filter((p) => p.risk === 3).length} High</span>
             <span class="risk-med">${openSorted.filter((p) => p.risk === 2).length} Medium</span>
             <span class="risk-low">${openSorted.filter((p) => p.risk === 1).length} Low</span>
           </div>
+        </div>
+        <div class="scorecard-row" aria-label="Rework prevented scorecard">
+          <span class="sc-confirmed">Confirmed: ${confirmedCount}</span>
+          <span class="sc-unclear">Unclear: ${unclearCount}</span>
+          <span class="sc-missing">Missing: ${missingCount}</span>
+          <span class="risk-high">High-risk open: ${openSorted.filter((p) => p.risk === 3).length}</span>
         </div>
         ${
           openSorted
@@ -862,6 +988,7 @@ export function initAppRouter(): void {
       <div class="cols">
         <section class="paper" id="paper">
           <p class="small">Original request. Tap a highlight to see its point.</p>
+          <p class="heat-legend" aria-label="Highlight legend"><span class="hl-confirmed">Green = Confirmed quote</span><span class="hl-unclear">Amber = Unclear term</span></p>
           <p class="q">${srcHtml}</p>
           <div id="lens"></div>
         </section>
@@ -876,6 +1003,8 @@ export function initAppRouter(): void {
       <div class="tabs">
         <button type="button" data-a="speak-review">🔊 Read brief</button>
         <button type="button" data-a="certificate">Export scope certificate</button>
+        <button type="button" data-a="send-pack">Download send pack</button>
+        <button type="button" data-a="share-readonly">Share read-only link</button>
         <button type="button" data-a="txt">Export text</button>
         <button type="button" data-a="md">Export Markdown</button>
         <button type="button" data-a="print">Save as PDF</button>
@@ -893,7 +1022,7 @@ export function initAppRouter(): void {
                 .reverse()
                 .map(
                   (s) => `<div class="row2 snap-row">
-                    <div><b>${esc(s.name)}</b><p class="small">${esc(s.at)} · ${s.engine === 'ai' ? 'AI' : 'Rules'}</p></div>
+                    <div><b>${esc(s.name)}</b>${s.isScopeFreeze ? '<span class="snap-freeze-badge">Scope freeze</span>' : ''}<p class="small">${esc(s.at)} · ${s.engine === 'ai' ? 'AI' : 'Rules'}</p></div>
                     <div class="acts">
                       <button type="button" data-snap-restore="${esc(s.id)}">Restore</button>
                       <button type="button" data-snap-del="${esc(s.id)}">Delete</button>
@@ -901,7 +1030,7 @@ export function initAppRouter(): void {
                   </div>`
                 )
                 .join('')
-            : '<p class="small">No snapshots saved yet. ProofNeko also saves one automatically before Re-analyse or accepting a client reply.</p>'
+            : '<p class="small">No snapshots saved yet. ProofNeko also saves one automatically before Re-analyse, accepting a client reply, or Mark approved.</p>'
         }
       </details>`
     );
@@ -960,6 +1089,63 @@ export function initAppRouter(): void {
     cur = match;
     tab = 'Client';
     window.location.replace('#/review');
+  }
+
+  function renderShareView(encoded?: string): void {
+    const payload = encoded ? decodeBase64UrlJson(encoded, SharePayloadSchema) : null;
+    if (!payload) {
+      setHtml(
+        viewEl,
+        '<div class="mid card"><h1>Shared brief not found</h1><p>This read-only share link is invalid or corrupted.</p><a class="btn go" href="#/new">Start a case</a></div>'
+      );
+      return;
+    }
+
+    const confirmedHtml = payload.confirmed.length
+      ? payload.confirmed
+          .map(
+            (item) =>
+              `<div class="reply-diff-item"><p><b>✓ ${esc(item.title)}</b></p>${item.quote ? `<q>“${esc(item.quote)}”</q>` : ''}</div>`
+          )
+          .join('')
+      : '<p class="small">None confirmed with verbatim quotes.</p>';
+
+    const assumptionsHtml = payload.assumptions.length
+      ? `<div class="card"><h3>Assumptions (not in source)</h3>${payload.assumptions
+          .map(
+            (a) =>
+              `<div class="reply-diff-item"><p><b>＋ ${esc(a.title)}</b> <span class="assumption-badge">Assumption — not in source</span></p><p class="small">${esc(a.answer)}</p></div>`
+          )
+          .join('')}</div>`
+      : '';
+
+    const questionsHtml = payload.questions.length
+      ? payload.questions.map((qn, i) => `<p>${i + 1}. ${esc(qn.replace(/\?*$/, ''))}?</p>`).join('')
+      : '<p class="small">No open questions listed.</p>';
+
+    const freezeNote = payload.scopeFrozenAt || payload.approved
+      ? `<p class="small">Scope frozen at ${esc(payload.scopeFrozenAt || payload.approved || '')}; timestamped record, not a legal signature.</p>`
+      : '';
+
+    setHtml(
+      viewEl,
+      `<div class="mid">
+        <div class="tabs chips">
+          <span class="verdict verdict-needs_clarification">Read-only share</span>
+          <span>${esc(payload.type)}</span>
+          <span class="engine">${payload.engine === 'ai' ? 'AI + verified quotes' : 'Rules only'}</span>
+        </div>
+        <h1>${esc(payload.title)}</h1>
+        <p class="small">${esc(payload.date)} · ${esc(payload.proofLine)}</p>
+        ${freezeNote}
+        <div class="notice">Read-only masked view. Contacts (emails/phones) were masked before sharing. Nothing is written to your browser storage.</div>
+        <div class="card"><h3>Confirmed (with source quotes)</h3>${confirmedHtml}</div>
+        ${assumptionsHtml}
+        <div class="card"><h3>Open questions</h3>${questionsHtml}</div>
+        <p class="small">Disclaimer: Quote verification checks that quoted words appear verbatim in the source text, not that they were understood correctly. This is not legal advice or a legal signature.</p>
+        <div class="tabs"><a class="btn go" href="#/new">Open ProofNeko</a></div>
+      </div>`
+    );
   }
 
   function renderPrivacy(): void {
@@ -1294,6 +1480,9 @@ export function initAppRouter(): void {
       case 'reply':
         renderReplyImportRoute(param);
         break;
+      case 'share':
+        renderShareView(param);
+        break;
       case 'privacy':
         renderPrivacy();
         break;
@@ -1388,8 +1577,32 @@ export function initAppRouter(): void {
     }
   }
 
+  function jumpToPointCard(pointId: string): void {
+    if (!cur || !pointId) return;
+    tab = 'Brief';
+    briefFilter = 'all';
+    renderReview();
+    const escapedId =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(pointId)
+        : pointId.replace(/["\\]/g, '');
+    const card = q<HTMLElement>(`[data-p="${escapedId}"]`);
+    if (card) {
+      card.classList.add('hot');
+      card.focus({ preventScroll: true });
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      card.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+    }
+  }
+
   viewEl.addEventListener('keydown', (e) => {
     const target = e.target as HTMLElement;
+    const mark = target.closest<HTMLElement>('mark[data-q]');
+    if (mark && (e.key === 'Enter' || e.key === ' ') && mark.dataset.q) {
+      e.preventDefault();
+      jumpToPointCard(mark.dataset.q);
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && target.classList.contains('inline-ans') && cur && answeringPointId) {
       const val = (target as HTMLTextAreaElement).value.trim();
       if (!val) return;
@@ -1399,8 +1612,9 @@ export function initAppRouter(): void {
         mutateCurrent(() => {
           pt.answer = val.slice(0, 2000);
           pt.status = 'added';
+          pt.isAssumption = true;
           pt.ask = false;
-          pt.why = 'Answered by you.';
+          pt.why = 'Assumption — supplied by you, not in client source.';
         });
       }
     }
@@ -1410,16 +1624,7 @@ export function initAppRouter(): void {
     const target = e.target as HTMLElement;
     const mark = target.closest<HTMLElement>('mark[data-q]');
     if (mark && cur && mark.dataset.q) {
-      tab = 'Brief';
-      renderReview();
-      const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-        ? CSS.escape(mark.dataset.q)
-        : mark.dataset.q.replace(/["\\]/g, '');
-      const card = q(`[data-p="${escapedId}"]`);
-      if (card) {
-        card.classList.add('hot');
-        card.scrollIntoView({ block: 'center' });
-      }
+      jumpToPointCard(mark.dataset.q);
       return;
     }
 
@@ -1522,8 +1727,43 @@ export function initAppRouter(): void {
         mutateCurrent(() => {
           p.answer = v.slice(0, 2000);
           p.status = 'added';
+          p.isAssumption = true;
           p.ask = false;
-          p.why = 'Answered by you.';
+          p.why = 'Assumption — supplied by you, not in client source.';
+        });
+      } else if (d.act === 'clear-assumption') {
+        mutateCurrent(() => {
+          p.answer = '';
+          delete p.isAssumption;
+          p.status = p.quotes.length ? 'unclear' : 'missing';
+          p.why = p.quotes.length ? 'Assumption cleared — still needs clarification.' : 'Assumption cleared — missing from source.';
+        });
+      }
+    }
+
+    if (d.rdAdd !== undefined && cur?.replyDiff) {
+      const item = cur.replyDiff.newlySupported[Number(d.rdAdd)];
+      const p = item ? cur.points.find((x) => x.id === item.pointId) : undefined;
+      if (item && p) {
+        saveCaseSnapshot(cur, `Before accepting reply support (${new Date().toLocaleTimeString()})`);
+        mutateCurrent(() => {
+          p.answer = item.quote.slice(0, 2000);
+          p.status = 'added';
+          delete p.isAssumption;
+          p.ask = false;
+          p.why = `Supported by verified client reply quote: “${item.quote}” (not auto-promoted to Confirmed).`;
+        });
+      }
+    }
+
+    if (d.rdFlag !== undefined && cur?.replyDiff) {
+      const contra = cur.replyDiff.contradictsConfirmed[Number(d.rdFlag)];
+      const p = contra ? cur.points.find((x) => x.id === contra.pointId) : undefined;
+      if (contra && p) {
+        mutateCurrent(() => {
+          p.status = 'unclear';
+          p.ask = true;
+          p.why = `Contradicted by client reply (“${contra.replyQuote}” vs prior “${contra.priorQuote}”).`;
         });
       }
     }
@@ -1712,6 +1952,20 @@ export function initAppRouter(): void {
     if (a === 'parse-reply') {
       void extractPastedReply(btn);
     }
+    if (a === 'verify-reply' && cur) {
+      const rtEl = q<HTMLTextAreaElement>('#rt');
+      const rawReply = normalizeForProof((rtEl?.value ?? '').trim());
+      if (!rawReply) {
+        toast('Paste the client’s reply text first.');
+        return;
+      }
+      cur.replyDiff = verifyReplyAgainstBrief(rawReply, cur.points);
+      upsertCase(cur);
+      renderReview();
+      const sCount = cur.replyDiff.newlySupported.length;
+      const cCount = cur.replyDiff.contradictsConfirmed.length;
+      toast(`Reply verified: ${sCount} newly supported, ${cur.replyDiff.stillOpen.length} still open, ${cCount} contradiction${cCount === 1 ? '' : 's'}.`);
+    }
     if (a === 'dismiss-reply' && cur) {
       cur.reply = null;
       upsertCase(cur);
@@ -1736,10 +1990,22 @@ export function initAppRouter(): void {
         left ? `${left} points are still open. Approve anyway?` : 'Mark this version as approved?'
       );
       if (ok) {
-        cur.approved = new Date().toLocaleString();
+        const freezeStamp = new Date().toLocaleString();
+        cur.approved = freezeStamp;
+        cur.scopeFrozenAt = freezeStamp;
+        const snapRes = saveCaseSnapshot(cur, `Scope freeze (${freezeStamp})`, true);
         upsertCase(cur);
+        if (snapRes.ok) {
+          toast(`Scope frozen at ${freezeStamp} (snapshot saved).`);
+        }
         renderReview();
       }
+    }
+    if (a === 'share-readonly' && cur) {
+      copyText(buildLink('share', makeSharePayload(cur)), 'Read-only masked link copied.');
+    }
+    if (a === 'send-pack' && cur) {
+      downloadText('send-pack.md', buildSendPackMarkdown(cur, 'firm', 'plain'));
     }
     if (a === 'draft-boundary' && cur) {
       openBoundaryModal(cur);

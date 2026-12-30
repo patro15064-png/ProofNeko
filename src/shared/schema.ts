@@ -51,6 +51,7 @@ export const PointSchema = z.object({
   answer: z.string().max(2000).default(''),
   done: z.boolean().default(false),
   ask: z.boolean().default(false),
+  isAssumption: z.boolean().optional(),
 });
 export type Point = z.infer<typeof PointSchema>;
 
@@ -119,8 +120,51 @@ export const CaseSnapshotSchema = z.object({
   points: z.array(PointSchema).max(120),
   proofStats: ProofStatsSchema.optional(),
   scopeChanges: z.array(ScopeChangeSchema).max(60).optional(),
+  isScopeFreeze: z.boolean().optional(),
 });
 export type CaseSnapshot = z.infer<typeof CaseSnapshotSchema>;
+
+export const ReplyDiffSupportedItemSchema = z.object({
+  pointId: z.string().min(1).max(120),
+  pointTitle: z.string().max(300),
+  quote: z.string().min(1).max(1000),
+  canPromoteToConfirmed: z.boolean(),
+  reason: z.string().max(300),
+});
+export type ReplyDiffSupportedItem = z.infer<typeof ReplyDiffSupportedItemSchema>;
+
+export const ReplyDiffContradictionSchema = z.object({
+  pointId: z.string().min(1).max(120),
+  pointTitle: z.string().max(300),
+  priorQuote: z.string().max(1000),
+  replyQuote: z.string().min(1).max(1000),
+  topic: z.string().max(120),
+});
+export type ReplyDiffContradiction = z.infer<typeof ReplyDiffContradictionSchema>;
+
+export const ReplyProofDiffSchema = z.object({
+  at: z.string().max(80),
+  replyText: z.string().max(MAX_TEXT_LENGTH),
+  newlySupported: z.array(ReplyDiffSupportedItemSchema).max(50),
+  stillOpen: z.array(z.string().max(300)).max(60),
+  contradictsConfirmed: z.array(ReplyDiffContradictionSchema).max(30),
+});
+export type ReplyProofDiff = z.infer<typeof ReplyProofDiffSchema>;
+
+export const SharePayloadSchema = z.object({
+  v: z.literal(1).default(1),
+  title: z.string().max(200),
+  date: z.string().max(80),
+  type: ConcreteProjectTypeSchema,
+  engine: EngineSchema,
+  proofLine: z.string().max(200),
+  confirmed: z.array(z.object({ title: z.string().max(300), quote: z.string().max(500) })).max(50),
+  questions: z.array(z.string().max(400)).max(20),
+  assumptions: z.array(z.object({ title: z.string().max(300), answer: z.string().max(500) })).max(30),
+  approved: z.string().max(120).optional(),
+  scopeFrozenAt: z.string().max(80).optional(),
+});
+export type SharePayload = z.infer<typeof SharePayloadSchema>;
 
 export const CaseRecordSchema = z.object({
   version: z.literal(1).default(1),
@@ -133,8 +177,10 @@ export const CaseRecordSchema = z.object({
   points: z.array(PointSchema).max(120),
   edited: z.boolean().default(false),
   approved: z.string().max(120).default(''),
+  scopeFrozenAt: z.string().max(80).optional(),
   before: z.array(PointSchema).max(120).nullable().default(null),
   reply: ReplyPayloadSchema.nullable().default(null),
+  replyDiff: ReplyProofDiffSchema.optional(),
   proofStats: ProofStatsSchema.optional(),
   scopeChanges: z.array(ScopeChangeSchema).max(60).optional(),
   snapshots: z.array(CaseSnapshotSchema).max(MAX_SNAPSHOTS_PER_CASE).optional(),

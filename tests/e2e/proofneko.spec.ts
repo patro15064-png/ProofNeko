@@ -1164,4 +1164,115 @@ test.describe('ProofNeko E2E — Phases 1 to 4', () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('F1-F7 features: scorecard, heat legend & jump, reply proof diff, assumptions, share view, send pack & scope freeze', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/?demo=1#/new');
+    await page.fill(
+      '#msg',
+      'Need a modern bakery website with online booking by 2027-03-10. Reach me at owner@example.com or +1 555-234-5678.'
+    );
+    await page.check('#ok');
+    await page.getByRole('button', { name: 'Analyse request' }).click();
+    await expect(page.locator('#title')).toBeVisible();
+
+    // F1: Rework prevented scorecard inside Cost of Guessing
+    const scorecard = page.locator('.scorecard-row');
+    await expect(scorecard).toBeVisible();
+    await expect(scorecard).toContainText('Confirmed:');
+    await expect(scorecard).toContainText('Unclear:');
+    await expect(scorecard).toContainText('Missing:');
+    await expect(scorecard).toContainText('High-risk open:');
+    await expect(page.locator('[aria-label="Cost of guessing"]')).toContainText('silent guesses');
+
+    // F2: Source paper heat legend & jump-to-card (resets active filter & focuses card)
+    await expect(page.locator('.heat-legend')).toContainText('Green = Confirmed quote');
+    await expect(page.locator('.heat-legend')).toContainText('Amber = Unclear term');
+    await page.locator('[data-filter="missing"]').click();
+    await page.locator('#paper mark.confirmed').first().click();
+    await expect(page.locator('.pt.hot')).toBeVisible();
+
+    // F4: Answer it myself -> Assumption badge + editable/removable
+    const missingCard = page.locator('.pt.missing').first();
+    await missingCard.getByRole('button', { name: 'Answer it myself' }).click();
+    await page.locator('.inline-ans').fill('Client will supply bakery photos before launch.');
+    await page.getByRole('button', { name: 'Save answer' }).click();
+    await expect(page.locator('.assumption-badge').first()).toContainText('Assumption — not in source');
+
+    // Verify Boundary Pack lists Assumptions separately from Confirmed
+    await page.getByRole('button', { name: 'Questions', exact: true }).click();
+    await page.getByRole('button', { name: 'Draft boundary' }).click();
+    const dlgTa = page.locator('#dlg textarea');
+    await expect(dlgTa).toHaveValue(/Assumptions \(not in client source — not Confirmed\):/);
+    await expect(dlgTa).toHaveValue(/Client will supply bakery photos/);
+    await page.locator('#dlg button', { hasText: 'Close' }).click();
+
+    // F3: Client reply -> proof diff (Verify reply)
+    await page.getByRole('button', { name: 'Client', exact: true }).click();
+    await page.fill('#rt', 'We already have Cloudflare hosting. Actually skip booking for version one.');
+    await page.getByRole('button', { name: 'Verify reply' }).click();
+    const replyDiff = page.locator('[aria-label="Reply proof diff"]');
+    await expect(replyDiff).toBeVisible();
+    await expect(replyDiff).toContainText('Newly supported');
+    await expect(replyDiff).toContainText('Still open');
+    await expect(replyDiff).toContainText('Contradicts prior Confirmed');
+    await expect(replyDiff).toContainText('never auto-promoted to Confirmed');
+    // Reload to verify replyDiff persisted in pn2
+    await page.reload();
+    await page.getByRole('button', { name: 'Client', exact: true }).click();
+    await expect(page.locator('[aria-label="Reply proof diff"]')).toContainText('Contradicts prior Confirmed');
+
+    // F7: Mark approved creates Scope freeze snapshot + timestamp & editing later keeps frozen snapshot intact
+    await page.getByRole('button', { name: 'Mark approved' }).click();
+    await page.locator('#dlg button.go').click();
+    await expect(page.locator('.seal')).toContainText('Approved');
+    await page.locator('.snap-panel summary').click();
+    await expect(page.locator('.snap-freeze-badge')).toContainText('Scope freeze');
+    // Edit a point after approval -> frozen snapshot remains intact in Snapshots list
+    await page.getByRole('button', { name: 'Brief', exact: true }).click();
+    await page.locator('.pt .acts button[data-act="edit"]').first().click();
+    await page.locator('#dlg input, #dlg textarea').first().fill('Edited title after freeze');
+    await page.locator('#dlg button.go').click();
+    await expect(page.locator('.snap-panel')).toContainText('Scope freeze');
+
+    // F6: Download send pack
+    const [dlPack] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Download send pack' }).click(),
+    ]);
+    expect(dlPack.suggestedFilename()).toBe('send-pack.md');
+    const packPath = await dlPack.path();
+    const packText = packPath ? await (await import('node:fs/promises')).readFile(packPath, 'utf8') : '';
+    expect(packText).toContain('## Assumptions (not in source)');
+    expect(packText).toContain('# Open Questions to Confirm');
+    expect(packText).toContain('# Boundary Message');
+    expect(packText).toContain('timestamped record, not a legal signature');
+
+    // F5: Share read-only masked link (must mask PII, must not overwrite viewer pn2, no edit inputs)
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+    await page.getByRole('button', { name: 'Share read-only link' }).click();
+    const shareUrl = await page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
+    expect(shareUrl).toContain('#/share/');
+    expect(shareUrl).not.toContain('owner@example.com');
+    expect(shareUrl).not.toContain('555-234-5678');
+
+    const beforeViewerCases = await page.evaluate(() => localStorage.getItem('pn2'));
+    await page.goto(shareUrl);
+    await expect(page.locator('.chips')).toContainText('Read-only share');
+    await expect(page.locator('#view')).toContainText('Assumptions (not in source)');
+    await expect(page.locator('#view')).not.toContainText('owner@example.com');
+    expect(await page.locator('#view input, #view textarea').count()).toBe(0);
+    const afterViewerCases = await page.evaluate(() => localStorage.getItem('pn2'));
+    expect(afterViewerCases).toBe(beforeViewerCases);
+
+    // 360px overflow check across Review with scorecard + legend + assumption + export row
+    await page.goto('/#/review');
+    await page.setViewportSize({ width: 360, height: 800 });
+    const ov = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(ov).toBeLessThanOrEqual(0);
+
+    expect(pageErrors).toEqual([]);
+  });
 });

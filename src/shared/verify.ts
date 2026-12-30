@@ -128,6 +128,11 @@ export function verifyPoint(
   requestText: string,
   contradictedTopics?: Set<string>
 ): Point {
+  if (point.isAssumption) {
+    return point.status === 'confirmed'
+      ? { ...point, status: 'added', why: 'Assumptions cannot be Confirmed.' }
+      : point;
+  }
   if (point.status !== 'confirmed') {
     return point;
   }

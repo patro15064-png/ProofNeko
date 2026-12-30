@@ -3,6 +3,7 @@ import {
   analyzeWithRules,
   buildBoundaryPack,
   buildScopeCertificateMarkdown,
+  buildSendPackMarkdown,
   checkRequestProblem,
   deriveCaseTitle,
   detectScopeCreepWithRules,
@@ -13,8 +14,9 @@ import {
   mergeAndVerifyPoints,
   resolveType,
   sortOpenPoints,
+  verifyReplyAgainstBrief,
 } from '../../src/shared/rules';
-import { normalizeForProof } from '../../src/shared/verify';
+import { normalizeForProof, verifyPoints } from '../../src/shared/verify';
 import { REQUEST_FIXTURES } from '../fixtures/requests';
 
 describe('rules.ts — fixtures, domains, and invariants', () => {
@@ -436,5 +438,113 @@ describe('rules.ts — fixtures, domains, and invariants', () => {
     expect(md).toContain('## Unclear\n- **Modern look** — "modern" (Reason: Downgraded: vague wording)');
     expect(md).toContain('## Missing\n- **Content owner** (Reason: The request never says this.)');
     expect(md).toContain('timestamped record, not a legal signature');
+  });
+
+  it('verifyReplyAgainstBrief returns Newly supported, Still open, and Contradicts prior Confirmed without auto-promoting', () => {
+    const pts = [
+      {
+        id: '1',
+        status: 'confirmed' as const,
+        title: 'Online booking widget',
+        quotes: ['include online booking by 2027-03-10'],
+        risk: 1 as const,
+        impact: 'Stated',
+        question: 'Confirm?',
+        why: 'Verbatim',
+        answer: '',
+        done: false,
+        ask: false,
+      },
+      {
+        id: '2',
+        status: 'missing' as const,
+        title: 'Hosting and domain',
+        quotes: [],
+        risk: 2 as const,
+        impact: 'Nowhere to host',
+        question: 'Do you already have a domain and hosting?',
+        why: 'Not stated',
+        answer: '',
+        done: false,
+        ask: false,
+      },
+      {
+        id: '3',
+        status: 'missing' as const,
+        title: 'Content owner',
+        quotes: [],
+        risk: 3 as const,
+        impact: 'Launch blocked',
+        question: 'Who provides text?',
+        why: 'Not stated',
+        answer: '',
+        done: false,
+        ask: false,
+      },
+    ];
+    const diff = verifyReplyAgainstBrief(
+      'We already have hosting on Cloudflare Pages. Actually skip booking for version one.',
+      pts
+    );
+    expect(diff.newlySupported.some((s) => s.pointId === '2' && s.canPromoteToConfirmed)).toBe(true);
+    expect(diff.stillOpen).toContain('Content owner');
+    expect(diff.contradictsConfirmed.length).toBeGreaterThan(0);
+    expect(diff.contradictsConfirmed[0].priorQuote).toBe('include online booking by 2027-03-10');
+    expect(diff.contradictsConfirmed[0].replyQuote.toLowerCase()).toContain('skip booking');
+    expect(pts[1].status).toBe('missing');
+  });
+
+  it('keeps Assumptions separate from Confirmed in verifyPoints, boundary pack, scope certificate, and send pack', () => {
+    const assumptionPt = {
+      id: 'a1',
+      status: 'added' as const,
+      isAssumption: true,
+      title: 'Deadline',
+      quotes: [],
+      risk: 2 as const,
+      impact: 'Schedule',
+      question: 'When?',
+      why: 'Assumption — supplied by you, not in client source.',
+      answer: 'Assuming 2027-05-01 unless client specifies.',
+      done: false,
+      ask: false,
+    };
+    const guarded = verifyPoints([{ ...assumptionPt, status: 'confirmed' as const }], 'Need a bakery website.');
+    expect(guarded[0].status).toBe('added');
+
+    const c = {
+      title: 'Bakery site',
+      date: '12/30/2026',
+      type: 'Website' as const,
+      engine: 'rules' as const,
+      approved: '12/30/2026, 10:00 AM',
+      scopeFrozenAt: '12/30/2026, 10:00 AM',
+      points: [
+        {
+          id: 'c1',
+          status: 'confirmed' as const,
+          title: 'Bakery website',
+          quotes: ['Need a bakery website'],
+          risk: 1 as const,
+          impact: 'Stated',
+          question: 'Confirm?',
+          why: 'Verbatim',
+          answer: '',
+          done: false,
+          ask: false,
+        },
+        assumptionPt,
+      ],
+    };
+
+    const bp = buildBoundaryPack(c, 'firm', 'plain');
+    expect(bp).toContain('In scope (Confirmed):\n- Bakery website — "Need a bakery website"');
+    expect(bp).toContain('Assumptions (not in client source — not Confirmed):\n- Deadline: Assuming 2027-05-01 unless client specifies.');
+
+    const sp = buildSendPackMarkdown(c, 'firm', 'plain');
+    expect(sp).toContain('## Assumptions (not in source)');
+    expect(sp).toContain('# Open Questions to Confirm');
+    expect(sp).toContain('# Boundary Message');
+    expect(sp).toContain('Scope frozen at 12/30/2026, 10:00 AM; timestamped record, not a legal signature.');
   });
 });

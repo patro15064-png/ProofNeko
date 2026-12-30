@@ -1,9 +1,21 @@
-import type { CaseRecord, ConcreteProjectType, Point, ProjectType, ProofStats, Risk, ScopeChange } from './schema';
+import type {
+  CaseRecord,
+  ConcreteProjectType,
+  Point,
+  ProjectType,
+  ProofStats,
+  ReplyDiffContradiction,
+  ReplyDiffSupportedItem,
+  ReplyProofDiff,
+  Risk,
+  ScopeChange,
+} from './schema';
 import {
   INSTRUCTION_LIKE_RE,
   VAGUE_TERMS_RE,
   findContradictionTopics,
   isExactQuote,
+  isQuoteAmbiguousOrContradicted,
   normalizeForProof,
   verifyPoints,
   verifyPointsWithStats,
@@ -1318,9 +1330,126 @@ export function detectScopeCreepWithRules(
 export type BoundaryTone = 'casual' | 'firm' | 'formal';
 export type BoundaryChannel = 'plain' | 'whatsapp' | 'email';
 
+function isAssumptionPoint(p: Point): boolean {
+  return p.status !== 'confirmed' && (Boolean(p.isAssumption) || (p.status === 'added' && Boolean(p.answer)));
+}
+
+/**
+ * Deterministic client reply proof diff (F3):
+ * Compares a pasted client reply against current brief points and returns:
+ * 1) newlySupported: open items with a verbatim quote found in the reply (never auto-promoted to Confirmed)
+ * 2) stillOpen: remaining open items not backed by the reply
+ * 3) contradictsConfirmed: reply clauses negating or clashing with prior Confirmed items (showing both quotes)
+ */
+export function verifyReplyAgainstBrief(replyText: string, points: Point[]): ReplyProofDiff {
+  const normReply = normalizeForProof(replyText).trim();
+  const replyContradictions = findContradictionTopics(normReply);
+  const openPoints = sortOpenPoints(points);
+  const openInput = openPoints.map((p) => ({ id: p.id, title: p.title, question: p.question }));
+  const extracted = normReply ? extractReplyWithRules(normReply, openInput) : [];
+
+  const newlySupported: ReplyDiffSupportedItem[] = [];
+  const supportedIds = new Set<string>();
+
+  for (const hit of extracted) {
+    const pt = points.find((p) => p.id === hit.id);
+    if (!pt) continue;
+    const exactInReply = isExactQuote(normReply, hit.quote);
+    const issue = exactInReply
+      ? isQuoteAmbiguousOrContradicted(normalizeForProof(hit.quote), replyContradictions)
+      : 'Quote is not verbatim in the client reply.';
+    const canPromoteToConfirmed = exactInReply && issue === null;
+    supportedIds.add(pt.id);
+    newlySupported.push({
+      pointId: pt.id,
+      pointTitle: pt.title,
+      quote: hit.quote,
+      canPromoteToConfirmed,
+      reason: canPromoteToConfirmed
+        ? 'Verbatim reply quote passes proof checks (not auto-promoted).'
+        : issue ?? 'Needs confirmation before treating as Confirmed.',
+    });
+  }
+
+  const stillOpen = openPoints.filter((p) => !supportedIds.has(p.id)).map((p) => p.title);
+
+  // Detect contradictions against prior Confirmed points
+  const contradictsConfirmed: ReplyDiffContradiction[] = [];
+  const confirmed = points.filter((p) => p.status === 'confirmed');
+  const replyClauses = normReply
+    .split(/\n+|(?<=[.!?;])\s+/)
+    .map((s) => stripLinePrefix(s).text)
+    .filter((s) => s.length >= 4);
+
+  const seenContraIds = new Set<string>();
+  for (const cp of confirmed) {
+    const priorQuote = cp.quotes[0] ?? '';
+    if (!priorQuote) continue;
+    const cpText = `${cp.title} ${cp.quotes.join(' ')}`;
+    const cpKeywords = normKey(cpText)
+      .split(' ')
+      .filter((w) => w.length >= 4 && !SCOPE_MATCH_STOPWORDS.has(w));
+    DATE_RE.lastIndex = 0;
+    const priorDates = new Set((priorQuote.match(DATE_RE) || []).map((d) => d.toLowerCase()));
+    DATE_RE.lastIndex = 0;
+
+    for (const clause of replyClauses) {
+      if (seenContraIds.has(cp.id)) break;
+      DATE_RE.lastIndex = 0;
+      const replyDates = (clause.match(DATE_RE) || []).map((d) => d.toLowerCase());
+      DATE_RE.lastIndex = 0;
+      const newConflictDate = replyDates.find((d) => priorDates.size > 0 && !priorDates.has(d));
+      if (newConflictDate) {
+        seenContraIds.add(cp.id);
+        contradictsConfirmed.push({
+          pointId: cp.id,
+          pointTitle: cp.title,
+          priorQuote,
+          replyQuote: clause,
+          topic: `deadline (${newConflictDate})`,
+        });
+        break;
+      }
+
+      const replyNegRe = new RegExp(
+        DROP_RE.source + '|\\b(?:instead of|rather than|switch(?:ing)? from)\\b',
+        'i'
+      );
+      if (replyNegRe.test(clause)) {
+        const droppedText = clause.replace(replyNegRe, ' ');
+        const droppedWords = normKey(droppedText)
+          .split(' ')
+          .filter((w) => w.length >= 4 && !SCOPE_MATCH_STOPWORDS.has(w));
+        const matchedKeyword = cpKeywords.find((kw) =>
+          droppedWords.some((dw) => dw === kw || dw.startsWith(kw.slice(0, 4)) && kw.startsWith(dw.slice(0, 4)))
+        );
+        if (matchedKeyword && isExactQuote(normReply, clause)) {
+          seenContraIds.add(cp.id);
+          contradictsConfirmed.push({
+            pointId: cp.id,
+            pointTitle: cp.title,
+            priorQuote,
+            replyQuote: clause,
+            topic: matchedKeyword,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    at: new Date().toLocaleString(),
+    replyText: normReply,
+    newlySupported,
+    stillOpen,
+    contradictsConfirmed,
+  };
+}
+
 /**
  * Deterministic Boundary Pack / Change Order text builder.
  * Uses only verified case data — NEVER invents Confirmed quotes.
+ * Keeps Assumptions strictly separate from Confirmed.
  */
 export function buildBoundaryPack(
   c: Pick<CaseRecord, 'title' | 'points' | 'scopeChanges'>,
@@ -1328,6 +1457,7 @@ export function buildBoundaryPack(
   channel: BoundaryChannel
 ): string {
   const confirmed = c.points.filter((p) => p.status === 'confirmed');
+  const assumptions = c.points.filter(isAssumptionPoint);
   const unconfirmed = c.points.filter((p) => p.status === 'unclear' || p.status === 'missing');
   const changes = c.scopeChanges ?? [];
   const openQs = sortOpenPoints(c.points).slice(0, 5);
@@ -1355,6 +1485,12 @@ export function buildBoundaryPack(
         .join('\n')
     : '- None confirmed with verbatim quotes yet.';
 
+  const assumptionLines = assumptions.length
+    ? assumptions
+        .map((p) => `- ${p.title}${p.answer ? `: ${p.answer}` : ''} (Assumption — not in client source)`)
+        .join('\n')
+    : '';
+
   const changeLines = changes.length
     ? changes
         .map((sc) => {
@@ -1375,6 +1511,7 @@ export function buildBoundaryPack(
   const sections = [
     intro,
     `In scope (Confirmed):\n${confirmedLines}`,
+    ...(assumptionLines ? [`Assumptions (not in client source — not Confirmed):\n${assumptionLines}`] : []),
     ...(changeLines ? [`Changes flagged from follow-up:\n${changeLines}`] : []),
     `Out of scope / needs separate agreement:\n${outOfScopeLines}`,
     `Open questions:\n${qLines}`,
@@ -1385,6 +1522,7 @@ export function buildBoundaryPack(
   if (channel === 'whatsapp') {
     return body
       .replace(/^In scope \(Confirmed\):/m, '*In scope (Confirmed):*')
+      .replace(/^Assumptions \(not in client source — not Confirmed\):/m, '*Assumptions (not in client source — not Confirmed):*')
       .replace(/^Changes flagged from follow-up:/m, '*Changes flagged from follow-up:*')
       .replace(/^Out of scope \/ needs separate agreement:/m, '*Out of scope / needs separate agreement:*')
       .replace(/^Open questions:/m, '*Open questions:*');
@@ -1397,12 +1535,13 @@ export function buildBoundaryPack(
 
 /**
  * Deterministic Scope Certificate Markdown exporter.
- * Strictly separates Confirmed (label + verbatim quote only), Unclear, and Missing.
+ * Strictly separates Confirmed (label + verbatim quote only), Assumptions, Unclear, and Missing.
  */
 export function buildScopeCertificateMarkdown(
-  c: Pick<CaseRecord, 'title' | 'date' | 'type' | 'engine' | 'proofStats' | 'points' | 'approved'>
+  c: Pick<CaseRecord, 'title' | 'date' | 'type' | 'engine' | 'proofStats' | 'points' | 'approved' | 'scopeFrozenAt'>
 ): string {
   const confirmed = c.points.filter((p) => p.status === 'confirmed');
+  const assumptions = c.points.filter(isAssumptionPoint);
   const unclear = c.points.filter((p) => p.status === 'unclear');
   const missing = c.points.filter((p) => p.status === 'missing');
   const openQs = sortOpenPoints(c.points).slice(0, 10);
@@ -1418,6 +1557,12 @@ export function buildScopeCertificateMarkdown(
   const confirmedBlock = confirmed.length
     ? confirmed
         .map((p) => `- **${p.title}** — "${p.quotes.join('" / "')}"`)
+        .join('\n')
+    : '- None.';
+
+  const assumptionsBlock = assumptions.length
+    ? assumptions
+        .map((p) => `- **${p.title}** — ${p.answer || 'No details'} *(Assumption — not in source)*`)
         .join('\n')
     : '- None.';
 
@@ -1443,6 +1588,10 @@ export function buildScopeCertificateMarkdown(
   const approvalLine = c.approved
     ? `\n## Approval\n${c.approved} — timestamped record, not a legal signature.\n`
     : '';
+  const freezeTime = c.scopeFrozenAt || c.approved;
+  const freezeFooter = freezeTime
+    ? `\n*Scope frozen at ${freezeTime}; timestamped record, not a legal signature.*\n`
+    : '';
 
   return `# Scope Certificate — ${c.title}
 
@@ -1454,6 +1603,9 @@ export function buildScopeCertificateMarkdown(
 ## Confirmed
 ${confirmedBlock}
 
+## Assumptions (not in source)
+${assumptionsBlock}
+
 ## Unclear
 ${unclearBlock}
 
@@ -1463,7 +1615,43 @@ ${missingBlock}
 ## Open questions
 ${questionsBlock}
 ${approvalLine}
----
+---${freezeFooter}
 *Disclaimer: Quote verification confirms that quoted words appear verbatim in the source text, not that they were understood correctly. This certificate is a scope record, not a legal signature or contract, and is not legal advice.*
+`;
+}
+
+/**
+ * Single combined Send Pack Markdown export (F6):
+ * 1) Scope certificate content (real Confirmed quotes only)
+ * 2) Open questions
+ * 3) Boundary message text (deterministic template, no invented quotes)
+ */
+export function buildSendPackMarkdown(
+  c: Pick<CaseRecord, 'title' | 'date' | 'type' | 'engine' | 'proofStats' | 'points' | 'approved' | 'scopeFrozenAt' | 'scopeChanges'>,
+  tone: BoundaryTone = 'firm',
+  channel: BoundaryChannel = 'plain'
+): string {
+  const cert = buildScopeCertificateMarkdown(c);
+  const openQs = sortOpenPoints(c.points);
+  const questionsText = openQs.length
+    ? openQs.map((p, i) => `${i + 1}. ${p.question.replace(/\?*$/, '')}?`).join('\n')
+    : '- No open questions remaining.';
+  const boundaryText = buildBoundaryPack(c, tone, channel);
+  const freezeTime = c.scopeFrozenAt || c.approved;
+  const freezeNote = freezeTime
+    ? `\n\n*Scope frozen at ${freezeTime}; timestamped record, not a legal signature.*`
+    : '';
+
+  return `${cert}
+
+---
+
+# Open Questions to Confirm
+${questionsText}
+
+---
+
+# Boundary Message
+${boundaryText}${freezeNote}
 `;
 }

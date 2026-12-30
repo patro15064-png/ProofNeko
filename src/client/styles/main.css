@@ -118,6 +118,8 @@ button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 summary:focus-visible,
+mark:focus-visible,
+[tabindex='0']:focus-visible,
 label.btn:focus-within {
   outline: 2px solid #fbbf24;
   outline-offset: 2px;
@@ -1244,6 +1246,75 @@ audio {
 
 .pt.scope-dropped {
   border-left-color: #f87171;
+}
+
+.scorecard-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 14px;
+  padding: 10px 0 8px;
+  border-bottom: 1px solid #343746;
+  margin-bottom: 6px;
+}
+
+.sc-confirmed {
+  color: #4ade80;
+  font-weight: 700;
+}
+
+.sc-unclear {
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.sc-missing {
+  color: #f87171;
+  font-weight: 700;
+}
+
+.heat-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+
+.hl-confirmed {
+  border-bottom: 3px solid #16a34a;
+  padding-bottom: 1px;
+}
+
+.hl-unclear {
+  border-bottom: 3px solid #d97706;
+  background: #fbbf2444;
+  padding: 0 4px 1px;
+}
+
+.assumption-badge,
+.snap-freeze-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #1e293b;
+  color: #93c5fd;
+  border: 1px solid #475569;
+  vertical-align: middle;
+}
+
+.reply-diff-block {
+  border-top: 1px solid #343746;
+  padding-top: 12px;
+  margin-top: 12px;
+}
+
+.reply-diff-item {
+  border-top: 1px dashed #374151;
+  padding: 8px 0;
 }
 
 /* Risk pills in Cost of Guessing */
