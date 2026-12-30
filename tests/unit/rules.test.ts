@@ -584,4 +584,40 @@ describe('rules.ts — fixtures, domains, and invariants', () => {
     expect(vagueDiff.newlySupported[0].canPromoteToConfirmed).toBe(false);
     expect(vagueDiff.newlySupported[0].reason.toLowerCase()).toContain('vague');
   });
+
+  it('handles hardware/IoT engineering briefs, analytics endpoint specs, and structured multi-section docs without dropping trailing notes', () => {
+    const iot =
+      'Engineer an outdoor LoRaWAN soil moisture telemetry node using ESP32-S3, IP67 waterproof enclosure, solar LiFePO4 charging circuit, and KiCad schematics by August 10.';
+    expect(checkRequestProblem(iot)).toBe('');
+    expect(resolveType(iot, 'Auto')).toBe('Physical');
+
+    const backendSpec =
+      'Deliverable module 1: build analytics export endpoint-1 with CSV output and schema validation rules.';
+    expect(resolveType(backendSpec, 'Auto')).toBe('Software');
+
+    const multiSectionDoc = [
+      'Project Overview: Northstar Freight Logistics needs an internal dispatch portal replacing three spreadsheets.',
+      'Customer Visibility: Every shipment detail screen should expose live GPS tracking and automated SMS alerts via Twilio.',
+      'Footnote from VP Operations: Target launch 2027-06-01, please drop automated SMS alerts from Phase 1.',
+    ].join('\n\n');
+    const intake = extractAnalysisText(multiSectionDoc);
+    expect(intake.isChatThread).toBe(false);
+    expect(intake.analysisText).toContain('2027-06-01');
+    const pts = analyzeWithRules(intake.analysisText, 'Website');
+    expect(pts.some((p) => p.status === 'unclear' && /contradiction/i.test(p.title))).toBe(true);
+
+    const replyDiff = verifyReplyAgainstBrief(
+      'Actually launch slipped to 2027-07-15 due to SOC2 audit.',
+      pts
+    );
+    expect(replyDiff.contradictsConfirmed.some((c) => c.topic.includes('2027-07-15'))).toBe(true);
+
+    // Date conflicts must still be caught even if the user answered/noted that open point as an assumption ("added")
+    const afterNote = pts.map((p) => (p.quotes[0]?.includes('2027-06-01') ? { ...p, status: 'added' as const, isAssumption: true } : p));
+    const replyDiffAfterNote = verifyReplyAgainstBrief(
+      'Actually launch slipped to 2027-07-15 due to SOC2 audit.',
+      afterNote
+    );
+    expect(replyDiffAfterNote.contradictsConfirmed.some((c) => c.topic.includes('2027-07-15'))).toBe(true);
+  });
 });

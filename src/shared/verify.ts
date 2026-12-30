@@ -31,6 +31,22 @@ export const CONTRADICTION_TOPICS = [
   'dashboard',
   'cms',
   'notifications',
+  'alerts',
+  'sms',
+  'gps',
+  'map',
+  'tracking',
+  'sso',
+  'auth',
+  'pdf',
+  'csv',
+  'webhook',
+  'webhooks',
+  'export',
+  'exports',
+  'twilio',
+  'stripe',
+  'email',
   'livestream',
   'livestreaming',
   'catering',
@@ -62,26 +78,37 @@ const DYNAMIC_NEG_STOPWORDS = new Set([
 
 function topicStemPattern(rawTerm: string): string {
   const escaped = rawTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (/(?:sms|cms|gps|sso|saas|rss|css|js|ts|ios)$/i.test(rawTerm)) {
+    return escaped;
+  }
   return rawTerm.length >= 5 && rawTerm.endsWith('s') ? escaped.slice(0, -1) + 's?' : escaped + 's?';
 }
 
 export function findContradictionTopics(normalizedText: string): Set<string> {
   const topics = new Set<string>();
   const negPattern =
-    /\b(?:no|without|(?:don['’]?t|do not) (?:need|want)|skip|drop|cancel|remove|exclude)\s+(?:an?\s+|the\s+)?([a-z][a-z0-9-]{2,24})\b(?!\s+(?:fees?|charges?|limits?|issues?|problems?|errors?|bugs?))/gi;
+    /\b(?:no|without|(?:don['’]?t|do not) (?:need|want)|skip|drop|cancel|remove|exclude)\s+(?:an?\s+|the\s+)?([a-z][a-z0-9-]{1,24}(?:\s+[a-z][a-z0-9-]{1,24}){0,2})\b(?!\s+(?:fees?|charges?|limits?|issues?|problems?|errors?|bugs?))/gi;
 
   for (const m of normalizedText.matchAll(negPattern)) {
-    const rawTerm = m[1].toLowerCase();
-    const isExplicit = (CONTRADICTION_TOPICS as readonly string[]).includes(rawTerm);
-    if (!isExplicit && (rawTerm.length < 5 || DYNAMIC_NEG_STOPWORDS.has(rawTerm))) {
-      continue;
-    }
     const start = m.index ?? 0;
     const withoutNeg =
       normalizedText.slice(0, start) + ' '.repeat(m[0].length) + normalizedText.slice(start + m[0].length);
-    const stem = topicStemPattern(rawTerm);
-    if (new RegExp(`\\b${stem}\\b`, 'i').test(withoutNeg)) {
-      topics.add(rawTerm);
+    const spanWords = m[1].toLowerCase().split(/\s+/).filter(Boolean);
+    // Prefer explicit CONTRADICTION_TOPICS tokens inside short noun phrases like "automated SMS alerts"
+    const orderedCandidates = [
+      ...spanWords.filter((w) => (CONTRADICTION_TOPICS as readonly string[]).includes(w)),
+      ...spanWords.filter((w) => !(CONTRADICTION_TOPICS as readonly string[]).includes(w)),
+    ];
+    for (const rawTerm of orderedCandidates) {
+      const isExplicit = (CONTRADICTION_TOPICS as readonly string[]).includes(rawTerm);
+      if (!isExplicit && (rawTerm.length < 5 || DYNAMIC_NEG_STOPWORDS.has(rawTerm))) {
+        continue;
+      }
+      const stem = topicStemPattern(rawTerm);
+      if (new RegExp(`\\b${stem}\\b`, 'i').test(withoutNeg)) {
+        topics.add(rawTerm);
+        break;
+      }
     }
   }
   return topics;
