@@ -547,4 +547,41 @@ describe('rules.ts — fixtures, domains, and invariants', () => {
     expect(sp).toContain('# Boundary Message');
     expect(sp).toContain('Scope frozen at 12/30/2026, 10:00 AM; timestamped record, not a legal signature.');
   });
+
+  it('prevents false-positive Budget/rs matches, classifies artwork sleeves as Design, and flags vague/conflicted reply items', () => {
+    expect(
+      resolveType(
+        'Design botanical label artwork and box sleeves for 3 espresso bags in Illustrator AI and CMYK print PDF.',
+        'Auto'
+      )
+    ).toBe('Design');
+
+    // "brand colours" contains "rs" substring — must NOT trigger Budget range
+    const extracted = extractReplyWithRules('We already have brand colours and fonts ready. No blog needed.', [
+      { id: 'b1', title: 'Budget range', question: 'What budget range is approved?' },
+      { id: 'a1', title: 'Brand assets', question: 'Do you have brand colours or fonts?' },
+    ]);
+    expect(extracted.some((u) => u.id === 'b1')).toBe(false);
+    expect(extracted.some((u) => u.id === 'a1')).toBe(true);
+
+    // Vague reply ("maybe ... if possible") must not pass quote proof checks as promotable
+    const vagueDiff = verifyReplyAgainstBrief('We will maybe provide raw footage if possible next week.', [
+      {
+        id: 'm1',
+        status: 'missing',
+        title: 'Raw footage and script',
+        quotes: [],
+        risk: 3,
+        impact: 'Blocked',
+        question: 'Are you providing raw footage or script?',
+        why: 'Missing',
+        answer: '',
+        done: false,
+        ask: false,
+      },
+    ]);
+    expect(vagueDiff.newlySupported.length).toBe(1);
+    expect(vagueDiff.newlySupported[0].canPromoteToConfirmed).toBe(false);
+    expect(vagueDiff.newlySupported[0].reason.toLowerCase()).toContain('vague');
+  });
 });

@@ -505,7 +505,7 @@ export function detectDomain(text: string): ConcreteProjectType {
     !/\b(?:build|develop|code|create|make|revamp|redesign|ship|launch)\b.{0,30}\b(?:mobile\s+app|android|ios|app)\b/i.test(t);
   const hasDesignDeliverable =
     !isSupplierResearch &&
-    /\b(logo|poster|flyer|brochure|banner|thumbnail|brand(?:ing)?|identity|figma|adobe illustrator|indesign|photoshop|canva|ui kit|ui\/ux|ux\/ui|mockup|wireframe|prototype|illustrat(?:e|ion|ions)|packaging|(?:bottle|product|wine|food|jar|can|box|label)\s+labels?|business card|letterhead|infographic|postcard|sticker(?:s|\s+sheet)?|pitch deck|slide deck|graphic design|cover art|book cover|album cover|signage|print[- ]ready)\b/i.test(
+    /\b(logo|poster|flyer|brochure|banner|thumbnail|brand(?:ing)?|brand\s+colou?rs?|identity|figma|(?:adobe\s+)?illustrator|indesign|photoshop|canva|ui kit|ui\/ux|ux\/ui|mockup|wireframe|prototype|illustrat(?:e|ion|ions)|artwork|label\s+artwork|packaging|(?:bottle|product|wine|food|jar|can|box|label)\s+labels?|(?:box|bottle|cup|can|product)\s+sleeves?|business card|letterhead|infographic|postcard|sticker(?:s|\s+sheet)?|pitch deck|slide deck|graphic design|cover art|book cover|album cover|signage|print[- ]ready)\b/i.test(
       t
     ) &&
     !hasWebWord &&
@@ -1049,14 +1049,18 @@ const STOPWORDS = new Set([
 ]);
 
 const REPLY_TOPIC_HINTS: ReadonlyArray<[RegExp, RegExp]> = [
-  [/\b(budget|cost|price|range|ceiling)\b/i, /(\$|usd|eur|inr|rs|£|\b\d[\d,]*\s*(?:k|usd|eur|inr|dollars?|rupees?)\b|\bbudget\b)/i],
+  [
+    /\b(budget|cost|price|range|ceiling)\b/i,
+    /(?:[$£€]|\b(?:usd|eur|inr|gbp|rs\.?)\b|\b\d[\d,]*\s*(?:k|m|usd|eur|inr|gbp|dollars?|rupees?|euros?|pounds?)\b|\bbudget\b(?!\s+(?:cut|cuts))\s+(?:is|range|around|under|about|up\s+to|of|ceiling|cap|limit|flexible|tight|fixed))/i,
+  ],
   [/\b(deadline|date|schedule|timeline|when)\b/i, new RegExp(DATE_RE.source + '|\\b(week|month|days?|q[1-4]|asap|soon)\\b', 'i')],
   [/\b(powertrain|drivetrain|electric|gas|hybrid|street|road|track)\b/i, /\b(electric|ev|hybrid|gas|diesel|petrol|street|track|off[- ]?road|prototype|scale|rc)\b/i],
-  [/\b(parts|materials|components|inputs|supplied|sourcing)\b/i, /\b(parts|materials|chassis|donor|suppl(?:y|ied)|procure|we have|we will|buy|included)\b/i],
+  [/\b(parts|materials|components|inputs|supplied|sourcing|glossary)\b/i, /\b(parts|materials|chassis|donor|glossary|suppl(?:y|ied)|procure|sourced|we will|buy|included|documents?)\b/i],
+  [/\b(brand assets|brand colou?rs?|fonts|palette|typography)\b/i, /\b(brand\s+colou?rs?|brand\s+assets?|fonts?|typography|palette|logo\s+file|guidelines)\b/i],
   [/\b(platform|android|ios|mobile|phone)\b/i, /\b(android|ios|iphone|ipad|web|cross[- ]platform|mobile|desktop|responsive)\b/i],
   [/\b(format|formats|size|sizes|dimensions)\b/i, /\b(png|svg|pdf|figma|jpg|jpeg|mp4|mov|1080p|4k|16:9|9:16|px|cm|mm)\b/i],
-  [/\b(hosting|domain|deploy|server|stack|environment)\b/i, /\b(host|hosting|domain|cloudflare|vercel|netlify|aws|godaddy|namecheap|already have)\b/i],
-  [/\b(content|copy|images|footage|script|assets)\b/i, /\b(content|copy|text|photos?|images?|assets?|script|footage|we will|provide|send)\b/i],
+  [/\b(hosting|domain|deploy|server|stack|environment)\b/i, /\b(host(?:ing|ed)?|domains?|cloudflare|vercel|netlify|aws|godaddy|namecheap|dns)\b/i],
+  [/\b(content|copy|images|footage|script|assets)\b/i, /\b(content|copy|text|photos?|images?|assets?|script|footage|provide|send)\b/i],
   [/\b(done|finished|acceptance|safety|compliance|inspection)\b/i, /\b(done when|finished|approved|tested|passed|inspection|street[- ]legal|certified|safety)\b/i],
   [/\b(login|sign[- ]in|auth|roles|accounts)\b/i, /\b(login|sign[- ]?in|google|sso|email|password|admin|role|account|no login)\b/i],
 ];
@@ -1073,7 +1077,7 @@ export function extractReplyWithRules(
   const clauses = normalized
     .split(/\n+|(?<=[.!?;])\s+/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 2);
+    .filter((s) => s.length >= 2 && !INSTRUCTION_LIKE_RE.test(s));
 
   const rawUpdates: Array<{ id: string; answer: string; quote: string }> = [];
   const usedQuotes = new Set<string>();
@@ -1099,8 +1103,10 @@ export function extractReplyWithRules(
       let bestScore = 0;
       for (const c of clauses) {
         if (usedQuotes.has(c)) continue;
-        const cLow = normKey(c);
-        const hits = titleWords.filter((w) => cLow.includes(w)).length;
+        const hits = titleWords.filter((w) => {
+          const escW = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return new RegExp(`\\b${escW}\\b`, 'i').test(c);
+        }).length;
         if (hits > bestScore) {
           bestScore = hits;
           matchedClause = c;
@@ -1121,7 +1127,7 @@ export function extractReplyWithRules(
   // If the user pasted a short direct answer to a single open question, match it verbatim
   if (rawUpdates.length === 0 && openPoints.length === 1 && clauses.length >= 1) {
     const direct = normalized.trim().slice(0, 1000);
-    if (direct && isExactQuote(normalized, direct)) {
+    if (direct && !INSTRUCTION_LIKE_RE.test(direct) && isExactQuote(normalized, direct)) {
       rawUpdates.push({ id: openPoints[0].id, answer: direct, quote: direct });
     }
   }
@@ -1348,32 +1354,7 @@ export function verifyReplyAgainstBrief(replyText: string, points: Point[]): Rep
   const openInput = openPoints.map((p) => ({ id: p.id, title: p.title, question: p.question }));
   const extracted = normReply ? extractReplyWithRules(normReply, openInput) : [];
 
-  const newlySupported: ReplyDiffSupportedItem[] = [];
-  const supportedIds = new Set<string>();
-
-  for (const hit of extracted) {
-    const pt = points.find((p) => p.id === hit.id);
-    if (!pt) continue;
-    const exactInReply = isExactQuote(normReply, hit.quote);
-    const issue = exactInReply
-      ? isQuoteAmbiguousOrContradicted(normalizeForProof(hit.quote), replyContradictions)
-      : 'Quote is not verbatim in the client reply.';
-    const canPromoteToConfirmed = exactInReply && issue === null;
-    supportedIds.add(pt.id);
-    newlySupported.push({
-      pointId: pt.id,
-      pointTitle: pt.title,
-      quote: hit.quote,
-      canPromoteToConfirmed,
-      reason: canPromoteToConfirmed
-        ? 'Verbatim reply quote passes proof checks (not auto-promoted).'
-        : issue ?? 'Needs confirmation before treating as Confirmed.',
-    });
-  }
-
-  const stillOpen = openPoints.filter((p) => !supportedIds.has(p.id)).map((p) => p.title);
-
-  // Detect contradictions against prior Confirmed points
+  // Detect contradictions against prior Confirmed points FIRST so conflicted clauses are flagged honestly
   const contradictsConfirmed: ReplyDiffContradiction[] = [];
   const confirmed = points.filter((p) => p.status === 'confirmed');
   const replyClauses = normReply
@@ -1381,7 +1362,12 @@ export function verifyReplyAgainstBrief(replyText: string, points: Point[]): Rep
     .map((s) => stripLinePrefix(s).text)
     .filter((s) => s.length >= 4);
 
+  const replyNegRe = new RegExp(
+    DROP_RE.source + '|\\b(?:instead of|rather than|switch(?:ing)? from)\\b',
+    'i'
+  );
   const seenContraIds = new Set<string>();
+  const contradictedQuotes = new Set<string>();
   for (const cp of confirmed) {
     const priorQuote = cp.quotes[0] ?? '';
     if (!priorQuote) continue;
@@ -1401,6 +1387,7 @@ export function verifyReplyAgainstBrief(replyText: string, points: Point[]): Rep
       const newConflictDate = replyDates.find((d) => priorDates.size > 0 && !priorDates.has(d));
       if (newConflictDate) {
         seenContraIds.add(cp.id);
+        contradictedQuotes.add(clause);
         contradictsConfirmed.push({
           pointId: cp.id,
           pointTitle: cp.title,
@@ -1411,20 +1398,17 @@ export function verifyReplyAgainstBrief(replyText: string, points: Point[]): Rep
         break;
       }
 
-      const replyNegRe = new RegExp(
-        DROP_RE.source + '|\\b(?:instead of|rather than|switch(?:ing)? from)\\b',
-        'i'
-      );
       if (replyNegRe.test(clause)) {
         const droppedText = clause.replace(replyNegRe, ' ');
         const droppedWords = normKey(droppedText)
           .split(' ')
           .filter((w) => w.length >= 4 && !SCOPE_MATCH_STOPWORDS.has(w));
         const matchedKeyword = cpKeywords.find((kw) =>
-          droppedWords.some((dw) => dw === kw || dw.startsWith(kw.slice(0, 4)) && kw.startsWith(dw.slice(0, 4)))
+          droppedWords.some((dw) => dw === kw || (dw.startsWith(kw.slice(0, 4)) && kw.startsWith(dw.slice(0, 4))))
         );
         if (matchedKeyword && isExactQuote(normReply, clause)) {
           seenContraIds.add(cp.id);
+          contradictedQuotes.add(clause);
           contradictsConfirmed.push({
             pointId: cp.id,
             pointTitle: cp.title,
@@ -1436,6 +1420,37 @@ export function verifyReplyAgainstBrief(replyText: string, points: Point[]): Rep
       }
     }
   }
+
+  const newlySupported: ReplyDiffSupportedItem[] = [];
+  const supportedIds = new Set<string>();
+
+  for (const hit of extracted) {
+    const pt = points.find((p) => p.id === hit.id);
+    if (!pt) continue;
+    const conflictsPrior = contradictedQuotes.has(hit.quote) || [...contradictedQuotes].some((cq) => cq.includes(hit.quote));
+    if (conflictsPrior && replyNegRe.test(hit.quote)) {
+      continue;
+    }
+    const exactInReply = isExactQuote(normReply, hit.quote);
+    const issue = exactInReply
+      ? conflictsPrior
+        ? 'Conflicts with a prior Confirmed item — resolve the contradiction below first.'
+        : isQuoteAmbiguousOrContradicted(normalizeForProof(hit.quote), replyContradictions)
+      : 'Quote is not verbatim in the client reply.';
+    const canPromoteToConfirmed = exactInReply && issue === null;
+    supportedIds.add(pt.id);
+    newlySupported.push({
+      pointId: pt.id,
+      pointTitle: pt.title,
+      quote: hit.quote,
+      canPromoteToConfirmed,
+      reason: canPromoteToConfirmed
+        ? 'Verbatim reply quote passes proof checks (not auto-promoted).'
+        : issue ?? 'Needs confirmation before treating as Confirmed.',
+    });
+  }
+
+  const stillOpen = openPoints.filter((p) => !supportedIds.has(p.id)).map((p) => p.title);
 
   return {
     at: new Date().toLocaleString(),

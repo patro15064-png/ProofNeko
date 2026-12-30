@@ -225,7 +225,7 @@ ProofNeko wasn't built in one prompt and left untested — it was hardened throu
 | Check | Result |
 | :--- | :--- |
 | TypeScript (`tsc --noEmit` & `tsconfig.worker.json`) | **Exit `0`** |
-| Unit tests (`vitest run`) | **88 / 88 passed** (5 files: `mask`, `verify`, `rules`, `schema`, `worker`) |
+| Unit tests (`vitest run`) | **89 / 89 passed** (5 files: `mask`, `verify`, `rules`, `schema`, `worker`) |
 | Playwright E2E (`npm run test:e2e`, local `wrangler dev`) | **21 / 21 passed** (covering core flows, A1–A8, B1–B6, F1–F7, and `360px` responsiveness) |
 | Multi-format real-browser suite (Batches 4–10) | **350 / 350 passed** (`50/50` first try on unseen Batch 10) |
 | Production build (`vite build`) | **Clean** (zero errors, lazy-loaded PDF/DOCX chunks) |
